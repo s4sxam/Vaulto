@@ -19,6 +19,9 @@ import {
   CategoryBudget,
   Income,
   IncomeSource,
+  NetWorthCategory,
+  NetWorthItem,
+  NetWorthKind,
   SplitParticipant,
   SplitRecord,
 } from '../types/models';
@@ -112,6 +115,40 @@ function mapSplit(id: string, data: Record<string, unknown>): SplitRecord {
     paidBy: typeof data.paidBy === 'string' ? data.paidBy : 'You',
     participants,
     createdAt: toEpochMs(data.createdAt),
+  };
+}
+
+const VALID_NET_WORTH_CATEGORIES: readonly NetWorthCategory[] = [
+  'CASH_BANK',
+  'INVESTMENTS',
+  'SAVINGS_VAULTS',
+  'PROPERTY',
+  'GOLD_OTHER',
+  'HOME_LOAN',
+  'CAR_LOAN',
+  'PERSONAL_LOAN',
+  'CREDIT_CARD',
+  'OTHER_DEBT',
+];
+
+function mapNetWorthItem(id: string, data: Record<string, unknown>): NetWorthItem {
+  const kind: NetWorthKind = data.kind === 'LIABILITY' ? 'LIABILITY' : 'ASSET';
+  const rawCat = data.category as NetWorthCategory;
+  const category: NetWorthCategory = VALID_NET_WORTH_CATEGORIES.includes(rawCat)
+    ? rawCat
+    : kind === 'LIABILITY'
+    ? 'OTHER_DEBT'
+    : 'CASH_BANK';
+  return {
+    id: typeof data.id === 'string' ? data.id : id,
+    kind,
+    category,
+    title: typeof data.title === 'string' ? data.title : kind === 'ASSET' ? 'Asset' : 'Liability',
+    amount: typeof data.amount === 'number' && Number.isFinite(data.amount) ? data.amount : 0,
+    institution: typeof data.institution === 'string' ? data.institution : '',
+    note: typeof data.note === 'string' ? data.note : '',
+    createdAt: toEpochMs(data.createdAt),
+    updatedAt: toEpochMs(data.updatedAt),
   };
 }
 
@@ -422,6 +459,125 @@ export const financeRepository = {
     const path = `users/${uid}/splits/${splitId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'splits', splitId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
+
+  // ─── NET WORTH & ASSET TRACKER ─────────────────────────────────────────────
+
+  subscribeNetWorthItems(
+    uid: string,
+    onData: (items: NetWorthItem[]) => void,
+    onError?: (err: Error) => void
+  ): Unsubscribe {
+    const path = `users/${uid}/netWorthItems`;
+    const q = query(collection(db, 'users', uid, 'netWorthItems'), limit(100));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapNetWorthItem(d.id, d.data()))
+          .sort((a, b) => {
+            if (a.kind !== b.kind) return a.kind === 'ASSET' ? -1 : 1;
+            return b.amount - a.amount;
+          });
+        onData(list);
+      },
+      (error) => {
+        forwardSnapshotError(error, OperationType.LIST, path, onError);
+      }
+    );
+  },
+
+  async addNetWorthItem(
+    uid: string,
+    input: {
+      id?: string;
+      kind: NetWorthKind;
+      category: NetWorthCategory;
+      title: string;
+      amount: number;
+      institution: string;
+      note: string;
+    }
+  ): Promise<void> {
+    const id = input.id && isValidFirestoreId(input.id) ? input.id : generateId();
+    const path = `users/${uid}/netWorthItems/${id}`;
+    const safeKind: NetWorthKind = input.kind === 'LIABILITY' ? 'LIABILITY' : 'ASSET';
+    const safeCategory: NetWorthCategory = VALID_NET_WORTH_CATEGORIES.includes(input.category)
+      ? input.category
+      : safeKind === 'LIABILITY'
+      ? 'OTHER_DEBT'
+      : 'CASH_BANK';
+    const safeAmount = assertValidAmount(input.amount, {
+      min: 0,
+      max: 1_000_000_000,
+      label: safeKind === 'ASSET' ? 'Asset value' : 'Liability balance',
+    });
+    const payload = {
+      id,
+      kind: safeKind,
+      category: safeCategory,
+      title: clampStr(input.title, 40) || (safeKind === 'ASSET' ? 'Asset' : 'Liability'),
+      amount: safeAmount,
+      institution: clampStr(input.institution, 40),
+      note: clampStr(input.note, 60),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'users', uid, 'netWorthItems', id), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  },
+
+  async updateNetWorthItem(
+    uid: string,
+    itemId: string,
+    input: {
+      kind: NetWorthKind;
+      category: NetWorthCategory;
+      title: string;
+      amount: number;
+      institution: string;
+      note: string;
+    }
+  ): Promise<void> {
+    if (!isValidFirestoreId(itemId)) return;
+    const path = `users/${uid}/netWorthItems/${itemId}`;
+    const safeKind: NetWorthKind = input.kind === 'LIABILITY' ? 'LIABILITY' : 'ASSET';
+    const safeCategory: NetWorthCategory = VALID_NET_WORTH_CATEGORIES.includes(input.category)
+      ? input.category
+      : safeKind === 'LIABILITY'
+      ? 'OTHER_DEBT'
+      : 'CASH_BANK';
+    const safeAmount = assertValidAmount(input.amount, {
+      min: 0,
+      max: 1_000_000_000,
+      label: safeKind === 'ASSET' ? 'Asset value' : 'Liability balance',
+    });
+    try {
+      await updateDoc(doc(db, 'users', uid, 'netWorthItems', itemId), {
+        kind: safeKind,
+        category: safeCategory,
+        title: clampStr(input.title, 40) || (safeKind === 'ASSET' ? 'Asset' : 'Liability'),
+        amount: safeAmount,
+        institution: clampStr(input.institution, 40),
+        note: clampStr(input.note, 60),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async deleteNetWorthItem(uid: string, itemId: string): Promise<void> {
+    if (!isValidFirestoreId(itemId)) return;
+    const path = `users/${uid}/netWorthItems/${itemId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'netWorthItems', itemId));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
     }

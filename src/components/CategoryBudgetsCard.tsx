@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { useVaulto } from '../context/VaultoContext';
 import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
-import { formatRupees } from '../utils/formatters';
+import { formatRupees, sanitizeNumericInput } from '../utils/formatters';
 import { CategoryIconBox } from './CategoryIcon';
 
 interface CategoryBudgetsCardProps {
@@ -109,11 +109,17 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
             ))}
           </select>
           <input
-            type="number"
-            min="1"
-            max="10000000"
+            type="text"
+            inputMode="decimal"
             value={limitInput}
-            onChange={(e) => setLimitInput(e.target.value)}
+            onChange={(e) =>
+              setLimitInput(
+                sanitizeNumericInput(e.target.value, {
+                  allowDecimal: true,
+                  maxDigits: 8,
+                })
+              )
+            }
             placeholder="Cap (₹)"
             aria-label="Category monthly cap"
             className="glass-input h-10 w-28 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-saffron"

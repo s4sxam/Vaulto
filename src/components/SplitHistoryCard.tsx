@@ -18,7 +18,7 @@ import {
 } from '../domain/money';
 import { SplitParticipant } from '../types/models';
 import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
-import { formatDate, formatRupees } from '../utils/formatters';
+import { formatDate, formatRupees, sanitizeNumericInput } from '../utils/formatters';
 
 interface SplitHistoryCardProps {
   currentTotal: number;
@@ -355,17 +355,20 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
                 />
                 <div className="relative w-28 shrink-0">
                   <input
-                    type="number"
-                    min="0"
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
                     value={row.value}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const clean = sanitizeNumericInput(e.target.value, {
+                        allowDecimal: true,
+                        maxDigits: splitMode === 'percent' ? 3 : 8,
+                      });
                       setCustomRows((prev) =>
                         prev.map((r) =>
-                          r.id === row.id ? { ...r, value: e.target.value } : r
+                          r.id === row.id ? { ...r, value: clean } : r
                         )
-                      )
-                    }
+                      );
+                    }}
                     placeholder={splitMode === 'amount' ? '₹' : '%'}
                     aria-label={`${row.name || 'Person'} share`}
                     className="glass-input h-9 w-full rounded-xl px-3 pr-6 text-xs font-bold tabular-nums text-text-primary outline-none"

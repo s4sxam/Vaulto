@@ -1,11 +1,15 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { BottomDock } from './components/BottomDock';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GlassToast } from './components/GlassToast';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PinLockOverlay } from './components/PinLockOverlay';
 import { VaultoProvider, useVaulto } from './context/VaultoContext';
-import { AppRoute, Expense, SpaceType } from './types/models';
+import { AppRoute, Expense, ExpenseTemplate, PaymentMethod, SpaceType } from './types/models';
+import { getAutoLockDelayMs, readPinLockConfig } from './utils/pinLock';
 import { countActionableReminders } from './utils/reminderStatus';
 
 const AddExpenseScreen = lazy(() =>
@@ -94,6 +98,11 @@ const VaultoRouter: React.FC = () => {
     signInWithGoogle,
     skipFamily,
     setSpace,
+    activeSpace,
+    month,
+    year,
+    setMonth,
+    togglePrivacyMode,
   } = useVaulto();
 
   const [route, setRoute] = useState<AppRoute>('login');
@@ -102,8 +111,35 @@ const VaultoRouter: React.FC = () => {
   const [draftExpense, setDraftExpense] = useState<{
     amount: string;
     note: string;
+    categoryId?: string;
+    paymentMethod?: PaymentMethod;
+    dateStr?: string;
   }>({ amount: '', note: '' });
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [pinLocked, setPinLocked] = useState<boolean>(() => readPinLockConfig() !== null);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const hiddenAtRef = React.useRef<number | null>(null);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      const cfg = readPinLockConfig();
+      if (!cfg) return;
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      const delay = getAutoLockDelayMs(cfg.autoLock);
+      if (delay !== null && hiddenAtRef.current !== null) {
+        if (Date.now() - hiddenAtRef.current >= delay) {
+          setPinLocked(true);
+        }
+      }
+      hiddenAtRef.current = null;
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   const dueCount = useMemo(
     () => countActionableReminders(reminders),
@@ -180,6 +216,75 @@ const VaultoRouter: React.FC = () => {
     [route]
   );
 
+  // Global keyboard shortcuts (desktop productivity)
+  useEffect(() => {
+    const canUseShortcuts = Boolean(
+      firebaseUser && profile?.profileCompleted && !pinLocked
+    );
+    if (!canUseShortcuts) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCommandPalette((prev) => !prev);
+        return;
+      }
+      if (showCommandPalette || showShortcuts) return;
+
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowShortcuts(true);
+      } else if (e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        togglePrivacyMode();
+      } else if (e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        setSpace(activeSpace === SpaceType.PERSONAL ? SpaceType.FAMILY : SpaceType.PERSONAL);
+      } else if (e.key.toLowerCase() === 'n' && route !== 'home' && route !== 'add_expense') {
+        e.preventDefault();
+        navigate('add_expense');
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const prev = new Date(year, month - 2, 1);
+        setMonth(prev.getMonth() + 1, prev.getFullYear());
+      } else if (e.key === 'ArrowRight') {
+        const now = new Date();
+        const isCurrent = month === now.getMonth() + 1 && year === now.getFullYear();
+        if (!isCurrent) {
+          e.preventDefault();
+          const next = new Date(year, month, 1);
+          setMonth(next.getMonth() + 1, next.getFullYear());
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    firebaseUser,
+    profile?.profileCompleted,
+    pinLocked,
+    showCommandPalette,
+    showShortcuts,
+    activeSpace,
+    month,
+    year,
+    route,
+    navigate,
+    setMonth,
+    setSpace,
+    togglePrivacyMode,
+  ]);
+
   if (authLoading || (firebaseUser && familyLoading)) {
     return (
       <div className="bg-glass-mesh flex min-h-screen items-center justify-center">
@@ -229,6 +334,18 @@ const VaultoRouter: React.FC = () => {
         return (
           <HomeScreen
             onAddExpense={() => navigate('add_expense')}
+            onUseTemplate={(tpl: ExpenseTemplate) => {
+              setEditingExpense(null);
+              setDraftExpense({
+                amount: String(tpl.amount),
+                note: tpl.note,
+                categoryId: tpl.categoryId,
+                paymentMethod: tpl.paymentMethod,
+              });
+              setExpenseReturnRoute('home');
+              setRoute('add_expense');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onEditExpense={(expense) => {
               setDraftExpense({ amount: '', note: '' });
               setEditingExpense(expense);
@@ -241,6 +358,7 @@ const VaultoRouter: React.FC = () => {
             onTools={() => navigate('tools')}
             onPlanner={() => navigate('planner')}
             onFamily={() => navigate('family')}
+            onOpenCommandSearch={() => setShowCommandPalette(true)}
           />
         );
 
@@ -276,6 +394,9 @@ const VaultoRouter: React.FC = () => {
           <AddExpenseScreen
             initialAmount={draftExpense.amount}
             initialNote={draftExpense.note}
+            initialCategoryId={draftExpense.categoryId}
+            initialPaymentMethod={draftExpense.paymentMethod}
+            initialDateStr={draftExpense.dateStr}
             editingExpense={editingExpense}
             onBack={() => {
               setDraftExpense({ amount: '', note: '' });
@@ -286,11 +407,23 @@ const VaultoRouter: React.FC = () => {
         );
 
       case 'analytics':
-        return <AnalyticsScreen onBack={() => navigate('home')} />;
+        return (
+          <AnalyticsScreen
+            onBack={() => navigate('home')}
+            onAddExpenseOnDate={(dateStr) => {
+              setEditingExpense(null);
+              setDraftExpense({ amount: '', note: '', dateStr });
+              setExpenseReturnRoute('analytics');
+              setRoute('add_expense');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        );
 
       case 'tools':
         return (
           <ToolsScreen
+            onOpenPlanner={() => navigate('planner')}
             onLogSplitShare={(amount, note) => {
               setEditingExpense(null);
               setDraftExpense({ amount, note });
@@ -306,6 +439,7 @@ const VaultoRouter: React.FC = () => {
           <SettingsScreen
             onBack={() => navigate(settingsReturnRoute)}
             onOpenFamilySetup={() => navigate('family_setup')}
+            onLockNow={() => setPinLocked(true)}
           />
         );
     }
@@ -338,6 +472,29 @@ const VaultoRouter: React.FC = () => {
       )}
 
       <GlassToast toast={toast} onDismiss={dismissToast} />
+      {showCommandPalette && firebaseUser && profile?.profileCompleted && !pinLocked && (
+        <CommandPaletteModal
+          onClose={() => setShowCommandPalette(false)}
+          onNavigate={navigate}
+          onEditExpense={(expense) => {
+            setDraftExpense({ amount: '', note: '' });
+            setEditingExpense(expense);
+            setExpenseReturnRoute(route === 'analytics' || route === 'family' || route === 'planner' || route === 'tools' ? route : 'home');
+            setRoute('add_expense');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenShortcuts={() => setShowShortcuts(true)}
+        />
+      )}
+      {showShortcuts && !pinLocked && (
+        <KeyboardShortcutsModal onClose={() => setShowShortcuts(false)} />
+      )}
+      {pinLocked && firebaseUser && profile?.profileCompleted && (
+        <PinLockOverlay
+          userName={profile?.name}
+          onUnlock={() => setPinLocked(false)}
+        />
+      )}
     </div>
   );
 };

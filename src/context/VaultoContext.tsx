@@ -11,6 +11,7 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import { authRepository, GoogleSignInOutcome } from '../data/authRepository';
 import { budgetRepository, RequestJoinOutcome } from '../data/budgetRepository';
 import { financeRepository } from '../data/financeRepository';
+import { extrasRepository } from '../data/extrasRepository';
 import { plannerRepository } from '../data/plannerRepository';
 import { auth } from '../firebase/config';
 import { useTheme } from '../hooks/useTheme';
@@ -18,30 +19,44 @@ import {
   Category,
   CategoryBudget,
   Expense,
+  ExpenseTemplate,
   FamilyGroup,
   FamilyJoinRequest,
   FuturePlan,
   Income,
   IncomeSource,
+  NetWorthCategory,
+  NetWorthItem,
+  NetWorthKind,
   PaymentMethod,
   PlanPriority,
   PublicProfile,
   Reminder,
   ReminderFrequency,
+  SavingsVault,
   SpaceType,
+  SpendingAlertRules,
   SplitParticipant,
   SplitRecord,
+  TripBudget,
   UserProfile,
+  VaultActivityType,
+  WarrantyItem,
 } from '../types/models';
 import { MAX_EXPENSE_AMOUNT, DEFAULT_CATEGORIES } from '../utils/constants';
+import { DEFAULT_ALERT_RULES, sanitizeAlertRules } from '../domain/alerts';
 import { addAmounts, subtractAmounts, sumAmounts } from '../domain/money';
+import { SYNCED_VAULTS_ITEM_ID } from '../domain/netWorth';
 import { buildReminderPaidTogglePatch } from '../domain/recurrence';
+import { MAX_TRIP_ITEMS } from '../domain/trips';
+import { applyVaultTransaction } from '../domain/vaults';
 import {
   formatFirestoreActionError,
   normalizeMemberProfile,
   sanitizeEpochMs,
 } from '../utils/firestoreSanitizers';
-import { getDaysInMonth, isCurrentRealMonth } from '../utils/formatters';
+import { generateId, getDaysInMonth, isCurrentRealMonth } from '../utils/formatters';
+import { deleteReceiptPhotoLocal } from '../utils/receiptStorage';
 
 export interface ToastMessage {
   id: number;
@@ -70,11 +85,22 @@ interface VaultoContextValue {
   togglePrivacyMode: () => void;
   pendingCategoryFilter: string | null;
   setPendingCategoryFilter: (category: string | null) => void;
+  pendingPlannerTab: 'reminders' | 'vaults' | 'plans' | 'trips' | 'receipts' | null;
+  setPendingPlannerTab: (
+    tab: 'reminders' | 'vaults' | 'plans' | 'trips' | 'receipts' | null
+  ) => void;
   categories: Category[];
   expenses: Expense[];
   familyExpenses: Expense[];
   reminders: Reminder[];
   plans: FuturePlan[];
+  vaults: SavingsVault[];
+  netWorthItems: NetWorthItem[];
+  templates: ExpenseTemplate[];
+  trips: TripBudget[];
+  receipts: WarrantyItem[];
+  alertRules: SpendingAlertRules;
+  updateAlertRules: (next: SpendingAlertRules) => void;
   incomes: Income[];
   totalIncome: number;
   netCashflow: number;
@@ -206,6 +232,42 @@ interface VaultoContextValue {
   contributePlan: (plan: FuturePlan, delta: number) => Promise<void>;
   purchasePlan: (plan: FuturePlan, logExpense: boolean) => Promise<void>;
   deletePlan: (planId: string) => Promise<void>;
+  addVault: (input: {
+    title: string;
+    targetAmount: number;
+    currentAmount: number;
+    monthlyTarget: number;
+    categoryEmoji: string;
+    accentColor: string;
+    spaceType: SpaceType;
+    targetDate: string;
+    locked: boolean;
+    note: string;
+  }) => Promise<void>;
+  updateVault: (
+    vaultId: string,
+    input: {
+      title: string;
+      targetAmount: number;
+      monthlyTarget: number;
+      categoryEmoji: string;
+      accentColor: string;
+      spaceType: SpaceType;
+      targetDate: string;
+      locked: boolean;
+      note: string;
+    }
+  ) => Promise<void>;
+  transactVault: (
+    vault: SavingsVault,
+    input: {
+      type: VaultActivityType;
+      amount: number;
+      note?: string;
+      alsoLogExpense?: boolean;
+    }
+  ) => Promise<void>;
+  deleteVault: (vaultId: string) => Promise<void>;
   addIncome: (input: {
     title: string;
     amount: number;
@@ -234,6 +296,89 @@ interface VaultoContextValue {
   }) => Promise<void>;
   toggleSplitParticipant: (split: SplitRecord, index: number) => Promise<void>;
   deleteSplit: (splitId: string) => Promise<void>;
+  addNetWorthItem: (input: {
+    kind: NetWorthKind;
+    category: NetWorthCategory;
+    title: string;
+    amount: number;
+    institution: string;
+    note: string;
+  }) => Promise<void>;
+  updateNetWorthItem: (
+    itemId: string,
+    input: {
+      kind: NetWorthKind;
+      category: NetWorthCategory;
+      title: string;
+      amount: number;
+      institution: string;
+      note: string;
+    }
+  ) => Promise<void>;
+  syncVaultsToNetWorth: () => Promise<void>;
+  deleteNetWorthItem: (itemId: string) => Promise<void>;
+  addTemplate: (input: {
+    label: string;
+    categoryId: string;
+    categoryName: string;
+    categoryEmoji: string;
+    amount: number;
+    note: string;
+    paymentMethod: PaymentMethod;
+  }) => Promise<void>;
+  deleteTemplate: (templateId: string) => Promise<void>;
+  addTrip: (input: {
+    title: string;
+    budget: number;
+    startDate: string;
+    endDate: string;
+    emoji: string;
+    accentColor: string;
+    note: string;
+  }) => Promise<void>;
+  updateTrip: (
+    tripId: string,
+    input: {
+      title: string;
+      budget: number;
+      startDate: string;
+      endDate: string;
+      emoji: string;
+      accentColor: string;
+      note: string;
+    }
+  ) => Promise<void>;
+  addTripItem: (
+    trip: TripBudget,
+    item: { title: string; amount: number; categoryName: string; date?: number }
+  ) => Promise<void>;
+  deleteTripItem: (trip: TripBudget, itemId: string) => Promise<void>;
+  deleteTrip: (tripId: string) => Promise<void>;
+  addReceipt: (input: {
+    id?: string;
+    title: string;
+    merchant: string;
+    amount: number;
+    purchaseDate: string;
+    warrantyMonths: number;
+    categoryName: string;
+    note: string;
+    hasLocalPhoto: boolean;
+  }) => Promise<string | undefined>;
+  updateReceipt: (
+    receiptId: string,
+    input: {
+      title: string;
+      merchant: string;
+      amount: number;
+      purchaseDate: string;
+      warrantyMonths: number;
+      categoryName: string;
+      note: string;
+      hasLocalPhoto: boolean;
+    }
+  ) => Promise<void>;
+  deleteReceipt: (receiptId: string) => Promise<void>;
 }
 
 const VaultoContext = createContext<VaultoContextValue | null>(null);
@@ -263,6 +408,14 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   const [familyExpensesState, setFamilyExpensesState] = useState<Expense[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [plans, setPlans] = useState<FuturePlan[]>([]);
+  const [vaults, setVaults] = useState<SavingsVault[]>([]);
+  const [netWorthItems, setNetWorthItems] = useState<NetWorthItem[]>([]);
+  const [templates, setTemplates] = useState<ExpenseTemplate[]>([]);
+  const [trips, setTrips] = useState<TripBudget[]>([]);
+  const [receipts, setReceipts] = useState<WarrantyItem[]>([]);
+  const [alertRules, setAlertRules] = useState<SpendingAlertRules>({
+    ...DEFAULT_ALERT_RULES,
+  });
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudget[]>([]);
   const [splits, setSplits] = useState<SplitRecord[]>([]);
@@ -270,6 +423,9 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const [privacyMode, setPrivacyMode] = useState<boolean>(false);
   const [pendingCategoryFilter, setPendingCategoryFilter] = useState<string | null>(null);
+  const [pendingPlannerTab, setPendingPlannerTab] = useState<
+    'reminders' | 'vaults' | 'plans' | 'trips' | 'receipts' | null
+  >(null);
 
   const togglePrivacyMode = useCallback(() => {
     const uidKey = firebaseUser?.uid;
@@ -310,10 +466,27 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, [firebaseUser?.uid]);
 
+  const updateAlertRules = useCallback(
+    (next: SpendingAlertRules) => {
+      const clean = sanitizeAlertRules(next);
+      setAlertRules(clean);
+      const uidKey = firebaseUser?.uid;
+      if (uidKey) {
+        try {
+          window.localStorage.setItem(`vaulto_alerts_${uidKey}`, JSON.stringify(clean));
+        } catch {
+          // ignore storage errors
+        }
+      }
+    },
+    [firebaseUser?.uid]
+  );
+
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimer = useRef<number | null>(null);
   const reminderBusyRef = useRef<Set<string>>(new Set());
   const planBusyRef = useRef<Set<string>>(new Set());
+  const vaultBusyRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback(
     (
@@ -381,6 +554,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         setFamilyExpensesState([]);
         setReminders([]);
         setPlans([]);
+        setVaults([]);
+        setNetWorthItems([]);
+        setTemplates([]);
+        setTrips([]);
+        setReceipts([]);
+        setAlertRules({ ...DEFAULT_ALERT_RULES });
         setIncomes([]);
         setCategoryBudgets([]);
         setSplits([]);
@@ -426,14 +605,20 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!uid) {
       setPrivacyMode(false);
       setRolloverEnabled(false);
+      setAlertRules({ ...DEFAULT_ALERT_RULES });
       return;
     }
     try {
       setPrivacyMode(window.localStorage.getItem(`vaulto_privacy_${uid}`) === '1');
       setRolloverEnabled(window.localStorage.getItem(`vaulto_rollover_${uid}`) === '1');
+      const rawAlerts = window.localStorage.getItem(`vaulto_alerts_${uid}`);
+      setAlertRules(
+        rawAlerts ? sanitizeAlertRules(JSON.parse(rawAlerts)) : { ...DEFAULT_ALERT_RULES }
+      );
     } catch {
       setPrivacyMode(false);
       setRolloverEnabled(false);
+      setAlertRules({ ...DEFAULT_ALERT_RULES });
     }
   }, [uid]);
 
@@ -575,6 +760,71 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     return plannerRepository.subscribePlans(
       uid,
       setPlans,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
+
+  // Subscribe to savings vaults
+  useEffect(() => {
+    if (!uid) {
+      setVaults([]);
+      return;
+    }
+    return plannerRepository.subscribeVaults(
+      uid,
+      setVaults,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
+
+  // Subscribe to net worth assets & liabilities
+  useEffect(() => {
+    if (!uid) {
+      setNetWorthItems([]);
+      return;
+    }
+    return financeRepository.subscribeNetWorthItems(
+      uid,
+      setNetWorthItems,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
+
+  // Subscribe to quick expense templates
+  useEffect(() => {
+    if (!uid) {
+      setTemplates([]);
+      return;
+    }
+    return extrasRepository.subscribeTemplates(
+      uid,
+      setTemplates,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
+
+  // Subscribe to trip & event budgets
+  useEffect(() => {
+    if (!uid) {
+      setTrips([]);
+      return;
+    }
+    return extrasRepository.subscribeTrips(
+      uid,
+      setTrips,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
+
+  // Subscribe to receipt & warranty metadata
+  useEffect(() => {
+    if (!uid) {
+      setReceipts([]);
+      return;
+    }
+    return extrasRepository.subscribeReceipts(
+      uid,
+      setReceipts,
       handleSubscriptionError
     );
   }, [uid, handleSubscriptionError]);
@@ -810,10 +1060,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     setFamilySkipped(false);
     setActiveSpace(SpaceType.PERSONAL);
     setPendingCategoryFilter(null);
+    setPendingPlannerTab(null);
     setRolloverAmount(0);
     setToast(null);
     setPrivacyMode(false);
     setRolloverEnabled(false);
+    setAlertRules({ ...DEFAULT_ALERT_RULES });
     await authRepository.signOut();
   }, []);
 
@@ -1489,6 +1741,150 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     [uid, showToast]
   );
 
+  // ─── SAVINGS VAULTS HANDLERS ─────────────────────────────────────────────
+
+  const addVault = useCallback(
+    async (input: {
+      title: string;
+      targetAmount: number;
+      currentAmount: number;
+      monthlyTarget: number;
+      categoryEmoji: string;
+      accentColor: string;
+      spaceType: SpaceType;
+      targetDate: string;
+      locked: boolean;
+      note: string;
+    }) => {
+      if (!uid) return;
+      await plannerRepository.addVault(uid, input);
+      showToast('Savings vault created');
+    },
+    [uid, showToast]
+  );
+
+  const updateVault = useCallback(
+    async (
+      vaultId: string,
+      input: {
+        title: string;
+        targetAmount: number;
+        monthlyTarget: number;
+        categoryEmoji: string;
+        accentColor: string;
+        spaceType: SpaceType;
+        targetDate: string;
+        locked: boolean;
+        note: string;
+      }
+    ) => {
+      if (!uid) return;
+      await plannerRepository.updateVault(uid, vaultId, input);
+      showToast('Vault updated');
+    },
+    [uid, showToast]
+  );
+
+  const transactVault = useCallback(
+    async (
+      vault: SavingsVault,
+      input: {
+        type: VaultActivityType;
+        amount: number;
+        note?: string;
+        alsoLogExpense?: boolean;
+      }
+    ) => {
+      if (!uid) return;
+      if (vaultBusyRef.current.has(vault.id)) return;
+      const shouldLogExpense =
+        input.type === 'DEPOSIT' && Boolean(input.alsoLogExpense);
+      if (
+        shouldLogExpense &&
+        vault.spaceType === SpaceType.FAMILY &&
+        !activeFamilyId
+      ) {
+        throw new Error(
+          'Join or create a family space before logging a family vault deposit.'
+        );
+      }
+      vaultBusyRef.current.add(vault.id);
+      try {
+        const result = applyVaultTransaction(vault, {
+          id: generateId(),
+          type: input.type,
+          amount: input.amount,
+          note: input.note,
+          createdAt: Date.now(),
+        });
+        await plannerRepository.transactVault(
+          uid,
+          vault.id,
+          result.nextAmount,
+          result.nextActivity
+        );
+
+        if (shouldLogExpense) {
+          if (input.amount > MAX_EXPENSE_AMOUNT) {
+            showToast(
+              `Added to ${vault.title}. Expense not logged (exceeds ₹${MAX_EXPENSE_AMOUNT.toLocaleString('en-IN')}).`,
+              'warning'
+            );
+          } else {
+            const matchedCat =
+              categories.find((c) => c.emoji === vault.categoryEmoji) ??
+              categories.find((c) => c.id === 'other') ??
+              categories[0];
+            await budgetRepository.addExpense({
+              spaceType: vault.spaceType,
+              familyId: vault.spaceType === SpaceType.FAMILY ? activeFamilyId : '',
+              userId: uid,
+              userName: profile?.name || firebaseUser?.displayName || 'Member',
+              userEmoji: profile?.emoji || 'avatar:family',
+              categoryId: matchedCat?.id || 'other',
+              categoryName: matchedCat?.name || 'Other',
+              categoryEmoji: vault.categoryEmoji || matchedCat?.emoji || 'icon:tag',
+              amount: input.amount,
+              note: `${vault.title} (Vault Deposit)`.slice(0, 100),
+              month,
+              year,
+            });
+            showToast(`Added to ${vault.title} & logged expense`);
+          }
+        } else if (input.type === 'DEPOSIT') {
+          if (result.nextAmount >= vault.targetAmount) {
+            showToast(`${vault.title} goal reached!`);
+          } else {
+            showToast(`Added to ${vault.title}`);
+          }
+        } else {
+          showToast(`Withdrew from ${vault.title}`, 'info');
+        }
+      } finally {
+        vaultBusyRef.current.delete(vault.id);
+      }
+    },
+    [
+      uid,
+      activeFamilyId,
+      categories,
+      profile,
+      firebaseUser,
+      month,
+      year,
+      showToast,
+    ]
+  );
+
+  const deleteVault = useCallback(
+    async (vaultId: string) => {
+      if (!uid) return;
+      await plannerRepository.deleteVault(uid, vaultId);
+      showToast('Vault removed', 'info');
+    },
+    [uid, showToast]
+  );
+
   // ─── INCOME, CATEGORY BUDGETS & SPLITS HANDLERS ──────────────────────────
 
   const addIncome = useCallback(
@@ -1600,6 +1996,236 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     [uid, showToast]
   );
 
+  // ─── NET WORTH HANDLERS ──────────────────────────────────────────────────
+
+  const addNetWorthItem = useCallback(
+    async (input: {
+      kind: NetWorthKind;
+      category: NetWorthCategory;
+      title: string;
+      amount: number;
+      institution: string;
+      note: string;
+    }) => {
+      if (!uid) return;
+      await financeRepository.addNetWorthItem(uid, input);
+      showToast(input.kind === 'ASSET' ? 'Asset added' : 'Liability added');
+    },
+    [uid, showToast]
+  );
+
+  const updateNetWorthItem = useCallback(
+    async (
+      itemId: string,
+      input: {
+        kind: NetWorthKind;
+        category: NetWorthCategory;
+        title: string;
+        amount: number;
+        institution: string;
+        note: string;
+      }
+    ) => {
+      if (!uid) return;
+      await financeRepository.updateNetWorthItem(uid, itemId, input);
+      showToast('Balance updated');
+    },
+    [uid, showToast]
+  );
+
+  const syncVaultsToNetWorth = useCallback(async () => {
+    if (!uid) return;
+    const totalVaulted = sumAmounts(vaults.map((v) => v.currentAmount));
+    const existing = netWorthItems.find((i) => i.id === SYNCED_VAULTS_ITEM_ID);
+    const payload = {
+      kind: 'ASSET' as const,
+      category: 'SAVINGS_VAULTS' as const,
+      title: 'Savings Vaults Total',
+      amount: totalVaulted,
+      institution: 'Vaulto Buckets',
+      note: `Synced from ${vaults.length} ${vaults.length === 1 ? 'vault' : 'vaults'}`,
+    };
+    if (existing) {
+      await financeRepository.updateNetWorthItem(uid, SYNCED_VAULTS_ITEM_ID, payload);
+      showToast('Synced latest Savings Vaults total');
+    } else {
+      await financeRepository.addNetWorthItem(uid, {
+        id: SYNCED_VAULTS_ITEM_ID,
+        ...payload,
+      });
+      showToast('Savings Vaults added to Net Worth');
+    }
+  }, [uid, vaults, netWorthItems, showToast]);
+
+  const deleteNetWorthItem = useCallback(
+    async (itemId: string) => {
+      if (!uid) return;
+      await financeRepository.deleteNetWorthItem(uid, itemId);
+      showToast('Item removed', 'info');
+    },
+    [uid, showToast]
+  );
+
+  // ─── TEMPLATES, TRIPS & RECEIPTS HANDLERS ────────────────────────────────
+
+  const addTemplate = useCallback(
+    async (input: {
+      label: string;
+      categoryId: string;
+      categoryName: string;
+      categoryEmoji: string;
+      amount: number;
+      note: string;
+      paymentMethod: PaymentMethod;
+    }) => {
+      if (!uid) return;
+      await extrasRepository.addTemplate(uid, input);
+      showToast(`Saved template "${input.label.trim()}"`);
+    },
+    [uid, showToast]
+  );
+
+  const deleteTemplate = useCallback(
+    async (templateId: string) => {
+      if (!uid) return;
+      await extrasRepository.deleteTemplate(uid, templateId);
+      showToast('Template removed', 'info');
+    },
+    [uid, showToast]
+  );
+
+  const addTrip = useCallback(
+    async (input: {
+      title: string;
+      budget: number;
+      startDate: string;
+      endDate: string;
+      emoji: string;
+      accentColor: string;
+      note: string;
+    }) => {
+      if (!uid) return;
+      await extrasRepository.addTrip(uid, input);
+      showToast('Trip budget created');
+    },
+    [uid, showToast]
+  );
+
+  const updateTrip = useCallback(
+    async (
+      tripId: string,
+      input: {
+        title: string;
+        budget: number;
+        startDate: string;
+        endDate: string;
+        emoji: string;
+        accentColor: string;
+        note: string;
+      }
+    ) => {
+      if (!uid) return;
+      await extrasRepository.updateTrip(uid, tripId, input);
+      showToast('Trip updated');
+    },
+    [uid, showToast]
+  );
+
+  const addTripItem = useCallback(
+    async (
+      trip: TripBudget,
+      item: { title: string; amount: number; categoryName: string; date?: number }
+    ) => {
+      if (!uid) return;
+      if (trip.items.length >= MAX_TRIP_ITEMS) {
+        throw new Error(`Maximum ${MAX_TRIP_ITEMS} items allowed per trip.`);
+      }
+      const nextItems = [
+        {
+          id: generateId(),
+          title: item.title.trim().slice(0, 40) || 'Expense',
+          amount: item.amount,
+          categoryName: item.categoryName.trim().slice(0, 30) || 'Other',
+          date: item.date ?? Date.now(),
+        },
+        ...trip.items,
+      ];
+      await extrasRepository.updateTripItems(uid, trip.id, nextItems);
+      showToast('Added to trip');
+    },
+    [uid, showToast]
+  );
+
+  const deleteTripItem = useCallback(
+    async (trip: TripBudget, itemId: string) => {
+      if (!uid) return;
+      const nextItems = trip.items.filter((i) => i.id !== itemId);
+      await extrasRepository.updateTripItems(uid, trip.id, nextItems);
+      showToast('Trip item removed', 'info');
+    },
+    [uid, showToast]
+  );
+
+  const deleteTrip = useCallback(
+    async (tripId: string) => {
+      if (!uid) return;
+      await extrasRepository.deleteTrip(uid, tripId);
+      showToast('Trip removed', 'info');
+    },
+    [uid, showToast]
+  );
+
+  const addReceipt = useCallback(
+    async (input: {
+      id?: string;
+      title: string;
+      merchant: string;
+      amount: number;
+      purchaseDate: string;
+      warrantyMonths: number;
+      categoryName: string;
+      note: string;
+      hasLocalPhoto: boolean;
+    }) => {
+      if (!uid) return undefined;
+      const id = await extrasRepository.addReceipt(uid, input);
+      showToast('Receipt saved');
+      return id;
+    },
+    [uid, showToast]
+  );
+
+  const updateReceipt = useCallback(
+    async (
+      receiptId: string,
+      input: {
+        title: string;
+        merchant: string;
+        amount: number;
+        purchaseDate: string;
+        warrantyMonths: number;
+        categoryName: string;
+        note: string;
+        hasLocalPhoto: boolean;
+      }
+    ) => {
+      if (!uid) return;
+      await extrasRepository.updateReceipt(uid, receiptId, input);
+      showToast('Receipt updated');
+    },
+    [uid, showToast]
+  );
+
+  const deleteReceipt = useCallback(
+    async (receiptId: string) => {
+      if (!uid) return;
+      await extrasRepository.deleteReceipt(uid, receiptId);
+      await deleteReceiptPhotoLocal(uid, receiptId);
+      showToast('Receipt deleted', 'info');
+    },
+    [uid, showToast]
+  );
+
   const value = useMemo<VaultoContextValue>(
     () => ({
       firebaseUser,
@@ -1620,11 +2246,20 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       togglePrivacyMode,
       pendingCategoryFilter,
       setPendingCategoryFilter,
+      pendingPlannerTab,
+      setPendingPlannerTab,
       categories,
       expenses,
       familyExpenses,
       reminders,
       plans,
+      vaults,
+      netWorthItems,
+      templates,
+      trips,
+      receipts,
+      alertRules,
+      updateAlertRules,
       incomes,
       totalIncome,
       netCashflow,
@@ -1680,6 +2315,10 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       contributePlan,
       purchasePlan,
       deletePlan,
+      addVault,
+      updateVault,
+      transactVault,
+      deleteVault,
       addIncome,
       updateIncome,
       deleteIncome,
@@ -1688,6 +2327,20 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       addSplit,
       toggleSplitParticipant,
       deleteSplit,
+      addNetWorthItem,
+      updateNetWorthItem,
+      syncVaultsToNetWorth,
+      deleteNetWorthItem,
+      addTemplate,
+      deleteTemplate,
+      addTrip,
+      updateTrip,
+      addTripItem,
+      deleteTripItem,
+      deleteTrip,
+      addReceipt,
+      updateReceipt,
+      deleteReceipt,
     }),
     [
       firebaseUser,
@@ -1707,11 +2360,19 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       privacyMode,
       togglePrivacyMode,
       pendingCategoryFilter,
+      pendingPlannerTab,
       categories,
       expenses,
       familyExpenses,
       reminders,
       plans,
+      vaults,
+      netWorthItems,
+      templates,
+      trips,
+      receipts,
+      alertRules,
+      updateAlertRules,
       incomes,
       totalIncome,
       netCashflow,
@@ -1766,6 +2427,10 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       contributePlan,
       purchasePlan,
       deletePlan,
+      addVault,
+      updateVault,
+      transactVault,
+      deleteVault,
       addIncome,
       updateIncome,
       deleteIncome,
@@ -1774,6 +2439,20 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       addSplit,
       toggleSplitParticipant,
       deleteSplit,
+      addNetWorthItem,
+      updateNetWorthItem,
+      syncVaultsToNetWorth,
+      deleteNetWorthItem,
+      addTemplate,
+      deleteTemplate,
+      addTrip,
+      updateTrip,
+      addTripItem,
+      deleteTripItem,
+      deleteTrip,
+      addReceipt,
+      updateReceipt,
+      deleteReceipt,
     ]
   );
 

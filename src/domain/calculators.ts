@@ -280,16 +280,27 @@ export interface PrepaymentResult {
   newMonths: number;
 }
 
+export interface PrepaymentOptions {
+  extraAnnualEmiCount?: number;
+  oneTimeLumpSum?: number;
+}
+
 export function calculateLoanPrepayment(
   principal: number,
   annualRatePct: number,
   tenureYears: number,
-  extraMonthly: number
+  extraMonthly: number,
+  options: PrepaymentOptions = {}
 ): PrepaymentResult {
   const p = Number.isFinite(principal) && principal > 0 ? principal : 0;
   const r = Math.max(Number.isFinite(annualRatePct) ? annualRatePct : 0, 0) / 100 / 12;
   const n = Math.max(Math.round((Number.isFinite(tenureYears) ? tenureYears : 0) * 12), 1);
   const extra = Math.max(Number.isFinite(extraMonthly) ? extraMonthly : 0, 0);
+  const extraAnnualCount = Math.max(
+    Math.min(Math.round(Number.isFinite(options.extraAnnualEmiCount ?? 0) ? (options.extraAnnualEmiCount ?? 0) : 0), 12),
+    0
+  );
+  const lumpSum = Math.max(Number.isFinite(options.oneTimeLumpSum ?? 0) ? (options.oneTimeLumpSum ?? 0) : 0, 0);
 
   if (p <= 0) {
     return { emi: 0, baseInterest: 0, newInterest: 0, interestSaved: 0, monthsSaved: 0, newMonths: 0 };
@@ -298,15 +309,18 @@ export function calculateLoanPrepayment(
   const emi = r === 0 ? p / n : (p * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
   const baseInterest = Math.max(emi * n - p, 0);
 
-  let balPaise = Math.round(p * 100);
+  let balPaise = Math.max(Math.round((p - lumpSum) * 100), 0);
   const paymentPaise = Math.round((emi + extra) * 100);
+  const annualBonusPaise = Math.round(emi * extraAnnualCount * 100);
   let newMonths = 0;
   let newInterestPaise = 0;
   while (balPaise > 0 && newMonths < 600) {
     newMonths += 1;
     const intrPaise = Math.round(balPaise * r);
     newInterestPaise += intrPaise;
-    balPaise = Math.max(balPaise + intrPaise - paymentPaise, 0);
+    const thisMonthPayment =
+      newMonths % 12 === 0 ? paymentPaise + annualBonusPaise : paymentPaise;
+    balPaise = Math.max(balPaise + intrPaise - thisMonthPayment, 0);
   }
   const newInterest = newInterestPaise / 100;
 

@@ -72,9 +72,21 @@ describe('financial calculators', () => {
     expect(payable.order[0]).toBe('Card');
   });
 
-  it('shows interest savings when prepaying a loan', () => {
-    const res = calculateLoanPrepayment(1000000, 9.5, 10, 5000);
-    expect(res.interestSaved).toBeGreaterThan(0);
-    expect(res.monthsSaved).toBeGreaterThan(0);
+  it('shows interest savings when prepaying a loan (monthly, annual extra EMI, lump sum)', () => {
+    const monthly = calculateLoanPrepayment(1000000, 9.5, 10, 5000);
+    expect(monthly.interestSaved).toBeGreaterThan(0);
+    expect(monthly.monthsSaved).toBeGreaterThan(0);
+
+    const withAnnualExtra = calculateLoanPrepayment(1000000, 9.5, 10, 0, {
+      extraAnnualEmiCount: 1,
+    });
+    expect(withAnnualExtra.interestSaved).toBeGreaterThan(0);
+    expect(withAnnualExtra.monthsSaved).toBeGreaterThan(0);
+
+    const withLumpSum = calculateLoanPrepayment(1000000, 9.5, 10, 0, {
+      oneTimeLumpSum: 200000,
+    });
+    expect(withLumpSum.interestSaved).toBeGreaterThan(withAnnualExtra.interestSaved * 0.5);
+    expect(withLumpSum.newMonths).toBeLessThan(120);
   });
 });

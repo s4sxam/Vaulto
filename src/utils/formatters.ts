@@ -56,3 +56,28 @@ export function generateId(): string {
   }
   throw new Error('Secure random ID generator is unavailable in this environment.');
 }
+
+export function sanitizeNumericInput(
+  raw: string,
+  options: { allowDecimal?: boolean; maxDecimals?: number; maxDigits?: number } = {}
+): string {
+  const { allowDecimal = false, maxDecimals = 2, maxDigits = 10 } = options;
+  if (!allowDecimal) {
+    const digits = raw.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    return maxDigits > 0 ? digits.slice(0, maxDigits) : digits;
+  }
+  const cleaned = raw.replace(/[^\d.]/g, '');
+  const dotIdx = cleaned.indexOf('.');
+  if (dotIdx !== -1) {
+    const intPart = cleaned.slice(0, dotIdx).replace(/^0+(?=\d)/, '');
+    const decPart = cleaned
+      .slice(dotIdx + 1)
+      .replace(/\./g, '')
+      .slice(0, maxDecimals);
+    const boundedInt = maxDigits > 0 ? intPart.slice(0, maxDigits) : intPart;
+    return `${boundedInt}.${decPart}`;
+  }
+  const intOnly = cleaned.replace(/^0+(?=\d)/, '');
+  return maxDigits > 0 ? intOnly.slice(0, maxDigits) : intOnly;
+}
+

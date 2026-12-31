@@ -335,6 +335,145 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidVaultActivityItem(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'type', 'amount', 'note', 'createdAt']) &&
+        item.keys().hasOnly(['id', 'type', 'amount', 'note', 'createdAt']) &&
+        isValidId(item.id) &&
+        (item.type == 'DEPOSIT' || item.type == 'WITHDRAW') &&
+        item.amount is number && item.amount > 0 && item.amount <= 100000000 &&
+        item.note is string && item.note.size() <= 60 &&
+        item.createdAt is number && item.createdAt > 0 && item.createdAt <= 4102444800000;
+    }
+
+    function isValidVault(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'targetAmount', 'currentAmount', 'monthlyTarget',
+          'categoryEmoji', 'accentColor', 'spaceType', 'targetDate',
+          'locked', 'note', 'recentActivity', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'targetAmount', 'currentAmount', 'monthlyTarget',
+          'categoryEmoji', 'accentColor', 'spaceType', 'targetDate',
+          'locked', 'note', 'recentActivity', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 40 &&
+        data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 100000000 &&
+        data.currentAmount is number && data.currentAmount >= 0 && data.currentAmount <= 100000000 &&
+        data.monthlyTarget is number && data.monthlyTarget >= 0 && data.monthlyTarget <= 10000000 &&
+        data.categoryEmoji is string && data.categoryEmoji.size() >= 1 && data.categoryEmoji.size() <= 16 &&
+        data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9A-Fa-f]{6}$') &&
+        (data.spaceType == 'PERSONAL' || data.spaceType == 'FAMILY') &&
+        data.targetDate is string && data.targetDate.size() <= 7 &&
+        data.targetDate.matches('^([0-9]{4}-(0[1-9]|1[0-2]))?$') &&
+        data.locked is bool &&
+        data.note is string && data.note.size() <= 100 &&
+        data.recentActivity is list && data.recentActivity.size() <= 15 &&
+        (data.recentActivity.size() == 0 || isValidVaultActivityItem(data.recentActivity[0])) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNetWorthItem(data) {
+      return data.keys().hasAll([
+          'id', 'kind', 'category', 'title', 'amount',
+          'institution', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'kind', 'category', 'title', 'amount',
+          'institution', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        (data.kind == 'ASSET' || data.kind == 'LIABILITY') &&
+        data.category is string && data.category in [
+          'CASH_BANK', 'INVESTMENTS', 'SAVINGS_VAULTS', 'PROPERTY', 'GOLD_OTHER',
+          'HOME_LOAN', 'CAR_LOAN', 'PERSONAL_LOAN', 'CREDIT_CARD', 'OTHER_DEBT'
+        ] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 40 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&
+        data.institution is string && data.institution.size() <= 40 &&
+        data.note is string && data.note.size() <= 60 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpenseTemplate(data) {
+      return data.keys().hasAll([
+          'id', 'label', 'categoryId', 'categoryName', 'categoryEmoji',
+          'amount', 'note', 'paymentMethod', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'label', 'categoryId', 'categoryName', 'categoryEmoji',
+          'amount', 'note', 'paymentMethod', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 32 &&
+        isValidId(data.categoryId) &&
+        data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 30 &&
+        data.categoryEmoji is string && data.categoryEmoji.size() >= 1 && data.categoryEmoji.size() <= 16 &&
+        data.amount is number && data.amount > 0 && data.amount <= 999999 &&
+        data.note is string && data.note.size() <= 100 &&
+        data.paymentMethod is string && data.paymentMethod in ['UPI', 'CASH', 'CARD', 'BANK'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTripItem(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'title', 'amount', 'categoryName', 'date']) &&
+        item.keys().hasOnly(['id', 'title', 'amount', 'categoryName', 'date']) &&
+        isValidId(item.id) &&
+        item.title is string && item.title.size() >= 1 && item.title.size() <= 40 &&
+        item.amount is number && item.amount > 0 && item.amount <= 10000000 &&
+        item.categoryName is string && item.categoryName.size() >= 1 && item.categoryName.size() <= 30 &&
+        item.date is number && item.date > 0 && item.date <= 4102444800000;
+    }
+
+    function isValidTripBudget(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'budget', 'startDate', 'endDate',
+          'emoji', 'accentColor', 'note', 'items', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'budget', 'startDate', 'endDate',
+          'emoji', 'accentColor', 'note', 'items', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 40 &&
+        data.budget is number && data.budget > 0 && data.budget <= 10000000 &&
+        data.startDate is string && data.startDate.size() <= 10 &&
+        data.startDate.matches('^([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$') &&
+        data.endDate is string && data.endDate.size() <= 10 &&
+        data.endDate.matches('^([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$') &&
+        data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16 &&
+        data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9A-Fa-f]{6}$') &&
+        data.note is string && data.note.size() <= 100 &&
+        data.items is list && data.items.size() <= 50 &&
+        (data.items.size() == 0 || isValidTripItem(data.items[0])) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWarrantyItem(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'merchant', 'amount', 'purchaseDate',
+          'warrantyMonths', 'categoryName', 'note', 'hasLocalPhoto', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'merchant', 'amount', 'purchaseDate',
+          'warrantyMonths', 'categoryName', 'note', 'hasLocalPhoto', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 40 &&
+        data.merchant is string && data.merchant.size() <= 40 &&
+        data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+        data.purchaseDate is string && data.purchaseDate.size() == 10 &&
+        data.purchaseDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$') &&
+        data.warrantyMonths is int && data.warrantyMonths >= 0 && data.warrantyMonths <= 120 &&
+        data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 30 &&
+        data.note is string && data.note.size() <= 100 &&
+        data.hasLocalPhoto is bool &&
+        data.createdAt is timestamp;
+    }
+
     // ── Public Profiles (non-PII lookup by UID; no listing) ──────────────────
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
@@ -563,6 +702,148 @@ service cloud.firestore {
           ]);
 
         allow delete: if isVerified() && isValidId(userId) && isValidId(splitId) && isOwner(userId);
+      }
+
+      // Savings vaults and goal buckets subcollection
+      match /vaults/{vaultId} {
+        allow get: if isValidId(userId) && isValidId(vaultId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(vaultId) &&
+          isOwner(userId) &&
+          isValidVault(incoming()) &&
+          incoming().id == vaultId &&
+          incoming().createdAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(vaultId) &&
+          isOwner(userId) &&
+          isValidVault(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'targetAmount', 'currentAmount', 'monthlyTarget',
+            'categoryEmoji', 'accentColor', 'spaceType', 'targetDate',
+            'locked', 'note', 'recentActivity'
+          ]);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(vaultId) && isOwner(userId);
+      }
+
+      // Net worth assets & liabilities subcollection
+      match /netWorthItems/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isOwner(userId) &&
+          isValidNetWorthItem(incoming()) &&
+          incoming().id == itemId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isOwner(userId) &&
+          isValidNetWorthItem(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind', 'category', 'title', 'amount', 'institution', 'note', 'updatedAt'
+          ]);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(itemId) && isOwner(userId);
+      }
+
+      // Quick expense templates subcollection
+      match /templates/{templateId} {
+        allow get: if isValidId(userId) && isValidId(templateId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(templateId) &&
+          isOwner(userId) &&
+          isValidExpenseTemplate(incoming()) &&
+          incoming().id == templateId &&
+          incoming().createdAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(templateId) &&
+          isOwner(userId) &&
+          isValidExpenseTemplate(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'categoryId', 'categoryName', 'categoryEmoji',
+            'amount', 'note', 'paymentMethod'
+          ]);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(templateId) && isOwner(userId);
+      }
+
+      // Trip & event budgets subcollection
+      match /trips/{tripId} {
+        allow get: if isValidId(userId) && isValidId(tripId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(tripId) &&
+          isOwner(userId) &&
+          isValidTripBudget(incoming()) &&
+          incoming().id == tripId &&
+          incoming().createdAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(tripId) &&
+          isOwner(userId) &&
+          isValidTripBudget(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'budget', 'startDate', 'endDate',
+            'emoji', 'accentColor', 'note', 'items'
+          ]);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(tripId) && isOwner(userId);
+      }
+
+      // Receipt & warranty metadata subcollection (photos stored locally in IndexedDB)
+      match /receipts/{receiptId} {
+        allow get: if isValidId(userId) && isValidId(receiptId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(receiptId) &&
+          isOwner(userId) &&
+          isValidWarrantyItem(incoming()) &&
+          incoming().id == receiptId &&
+          incoming().createdAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(receiptId) &&
+          isOwner(userId) &&
+          isValidWarrantyItem(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'merchant', 'amount', 'purchaseDate',
+            'warrantyMonths', 'categoryName', 'note', 'hasLocalPhoto'
+          ]);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(receiptId) && isOwner(userId);
       }
     }
 

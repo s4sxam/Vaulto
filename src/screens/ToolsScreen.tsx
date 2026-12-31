@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpRight,
+  Briefcase,
   Calculator,
   CalendarRange,
   Check,
@@ -10,7 +11,9 @@ import {
   CreditCard,
   Download,
   FileSpreadsheet,
+  Flame,
   Gauge,
+  Home,
   Landmark,
   Loader2,
   MessageCircle,
@@ -21,6 +24,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  Repeat,
   Scale,
   ShieldCheck,
   Split,
@@ -33,6 +37,8 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from 'recharts';
+import { AnimatedSegmentedTabs } from '../components/AnimatedSegmentedTabs';
+import { LiquidButton } from '../components/LiquidButton';
 import { SpaceMonthControls } from '../components/SpaceMonthControls';
 import { SplitHistoryCard } from '../components/SplitHistoryCard';
 import {
@@ -45,6 +51,16 @@ import {
   FdRdCalculator,
   SipCalculator,
 } from '../components/tools/WealthTools';
+import { NetWorthTrackerTool } from '../components/tools/NetWorthTrackerTool';
+import {
+  CreditCardEvaluatorTool,
+  SubscriptionAuditTool,
+} from '../components/tools/PlanningExtraTools';
+import {
+  CtcSalaryTool,
+  FireRunwayTool,
+  RentVsBuyTool,
+} from '../components/tools/WealthExtraTools';
 import { useVaulto } from '../context/VaultoContext';
 import { budgetRepository } from '../data/budgetRepository';
 import { SpaceType } from '../types/models';
@@ -55,16 +71,19 @@ import {
 } from '../utils/export';
 import { formatCalendarDate } from '../domain/dates';
 import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
-import { formatMonthYear, formatRupees } from '../utils/formatters';
+import { formatMonthYear, formatRupees, sanitizeNumericInput } from '../utils/formatters';
 
 interface ToolsScreenProps {
   onLogSplitShare: (amount: string, note: string) => void;
+  onOpenPlanner?: () => void;
 }
 
 type ToolGroup = 'daily' | 'wealth';
 type ToolTab =
   | 'stress'
   | 'split'
+  | 'subs'
+  | 'cards'
   | 'emi'
   | 'rule'
   | 'gst'
@@ -73,17 +92,27 @@ type ToolTab =
   | 'fdrd'
   | 'tax'
   | 'debt'
-  | 'unit';
+  | 'unit'
+  | 'networth'
+  | 'salary'
+  | 'rentbuy'
+  | 'fire';
 
 const DAILY_TABS: { id: ToolTab; label: string; Icon: typeof Gauge }[] = [
   { id: 'stress', label: 'Spend Test', Icon: Gauge },
   { id: 'split', label: 'Bill Split', Icon: Split },
+  { id: 'subs', label: 'Subs Audit', Icon: Repeat },
+  { id: 'cards', label: 'Card Check', Icon: CreditCard },
   { id: 'emi', label: 'EMI Loan', Icon: Landmark },
   { id: 'rule', label: '50/30/20', Icon: PieChartIcon },
   { id: 'gst', label: 'GST & Export', Icon: Percent },
 ];
 
 const WEALTH_TABS: { id: ToolTab; label: string; Icon: typeof Gauge }[] = [
+  { id: 'networth', label: 'Net Worth', Icon: Landmark },
+  { id: 'salary', label: 'Salary CTC', Icon: Briefcase },
+  { id: 'rentbuy', label: 'Rent vs Buy', Icon: Home },
+  { id: 'fire', label: 'FIRE Runway', Icon: Flame },
   { id: 'sip', label: 'SIP Growth', Icon: TrendingUp },
   { id: 'emergency', label: 'Safety & Goal', Icon: ShieldCheck },
   { id: 'fdrd', label: 'FD / RD', Icon: PiggyBank },
@@ -94,6 +123,7 @@ const WEALTH_TABS: { id: ToolTab; label: string; Icon: typeof Gauge }[] = [
 
 export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   onLogSplitShare,
+  onOpenPlanner,
 }) => {
   const {
     expenses,
@@ -116,7 +146,8 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   const [tab, setTab] = useState<ToolTab>('stress');
 
   // ── 1. Monthly Spend Stress-Test state ────────────────────────────────────
-  const [simIncome, setSimIncome] = useState(60000);
+  const [simIncomeInput, setSimIncomeInput] = useState('60000');
+  const simIncome = Math.min(Math.max(Number(simIncomeInput) || 0, 0), 10_000_000);
   const [simFixed, setSimFixed] = useState(18000);
   const [simFood, setSimFood] = useState(9000);
   const [simTransport, setSimTransport] = useState(4000);
@@ -157,7 +188,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
 
   const handleGroupChange = (group: ToolGroup) => {
     setToolGroup(group);
-    setTab(group === 'daily' ? 'stress' : 'sip');
+    setTab(group === 'daily' ? 'stress' : 'networth');
   };
 
   const handleExportRange = async () => {
@@ -202,7 +233,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   useEffect(() => {
     if (!seededIncomeRef.current && totalIncome > 0) {
       const rounded = Math.round(totalIncome);
-      setSimIncome(rounded);
+      setSimIncomeInput(String(rounded));
       setTakeHome(String(rounded));
       seededIncomeRef.current = true;
     }
@@ -424,30 +455,18 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
         <div className="no-print flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <SpaceMonthControls />
-            <div className="glass-panel-subtle inline-flex gap-0.5 rounded-xl p-1">
-              <button
-                type="button"
-                onClick={() => handleGroupChange('daily')}
-                className={`h-7 rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap ${
-                  toolGroup === 'daily'
-                    ? 'bg-[#141527] text-white shadow-xs dark:bg-saffron'
-                    : 'text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                Daily Tools
-              </button>
-              <button
-                type="button"
-                onClick={() => handleGroupChange('wealth')}
-                className={`h-7 rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap ${
-                  toolGroup === 'wealth'
-                    ? 'bg-[#141527] text-white shadow-xs dark:bg-saffron'
-                    : 'text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                Wealth &amp; Tax
-              </button>
-            </div>
+            <AnimatedSegmentedTabs
+              ariaLabel="Tool category"
+              size="sm"
+              variant="subtle"
+              activeId={toolGroup}
+              onChange={handleGroupChange}
+              items={[
+                { id: 'daily', label: 'Daily Tools' },
+                { id: 'wealth', label: 'Wealth & Tax' },
+              ]}
+              className="min-w-[200px]"
+            />
           </div>
 
           {/* Scrollable glass tab bar */}
@@ -491,7 +510,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setSimIncome(Math.round(totalIncome));
+                        setSimIncomeInput(String(Math.round(totalIncome)));
                         showToast('Synced income from Cashflow', 'info');
                       }}
                       className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-deep-green/25 bg-deep-green/10 px-3 text-xs font-bold text-deep-green hover:bg-deep-green/18"
@@ -521,12 +540,15 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                   Monthly Income (₹)
                 </span>
                 <input
-                  type="number"
-                  min="0"
-                  max="10000000"
-                  step="1000"
-                  value={simIncome}
-                  onChange={(e) => setSimIncome(Math.max(Number(e.target.value) || 0, 0))}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="0"
+                  value={simIncomeInput}
+                  onChange={(e) =>
+                    setSimIncomeInput(
+                      sanitizeNumericInput(e.target.value, { maxDigits: 8 })
+                    )
+                  }
                   className="glass-input h-11 rounded-xl px-3.5 text-base font-extrabold tabular-nums text-text-primary outline-none focus:border-saffron"
                 />
               </label>
@@ -624,24 +646,24 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
+              <LiquidButton
+                variant="primary"
                 disabled={applyingBudget || stress.totalOut <= 0}
                 onClick={handleApplySimBudget}
-                className="mt-auto inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#141527] text-xs font-bold text-white transition-all hover:bg-saffron active:scale-[0.98] disabled:opacity-50 dark:bg-saffron dark:hover:bg-saffron-light"
+                className="mt-auto h-11 rounded-xl px-4 text-xs"
               >
                 {applyingBudget ? (
                   <Loader2 size={14} className="animate-spin" />
                 ) : (
                   <>
-                    <Check size={14} />
+                    <Check size={14} className="transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-110" />
                     <span>
                       Apply {formatRupees(stress.totalOut)} as{' '}
                       {isFamilyBudgetTarget ? 'Family' : 'Personal'} Budget
                     </span>
                   </>
                 )}
-              </button>
+              </LiquidButton>
             </section>
           </div>
         )}
@@ -790,8 +812,8 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                     <MessageCircle size={14} />
                     <span>WhatsApp</span>
                   </a>
-                  <button
-                    type="button"
+                  <LiquidButton
+                    variant="saffron"
                     disabled={splitResult.perPerson <= 0}
                     onClick={() =>
                       onLogSplitShare(
@@ -799,11 +821,11 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                         `Split bill (${people} people)`
                       )
                     }
-                    className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-saffron px-3 text-xs font-bold text-white hover:bg-saffron-dark disabled:opacity-50 whitespace-nowrap"
+                    className="h-10 flex-1 rounded-xl px-3 text-xs"
                   >
                     <span>Log My Share</span>
-                    <ArrowUpRight size={14} />
-                  </button>
+                    <ArrowUpRight size={14} className="transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                  </LiquidButton>
                 </div>
               );
             })()}
@@ -835,11 +857,15 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                   Loan Amount (₹)
                 </span>
                 <input
-                  type="number"
-                  min="0"
-                  max="100000000"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="0"
                   value={loanAmount}
-                  onChange={(e) => setLoanAmount(e.target.value)}
+                  onChange={(e) =>
+                    setLoanAmount(
+                      sanitizeNumericInput(e.target.value, { maxDigits: 9 })
+                    )
+                  }
                   className="glass-input h-11 rounded-xl px-3.5 text-base font-extrabold tabular-nums text-text-primary outline-none focus:border-family-blue"
                 />
               </label>
@@ -850,12 +876,19 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                     Interest Rate (% p.a.)
                   </span>
                   <input
-                    type="number"
-                    min="0"
-                    max="60"
-                    step="0.1"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0"
                     value={interestRate}
-                    onChange={(e) => setInterestRate(e.target.value)}
+                    onChange={(e) =>
+                      setInterestRate(
+                        sanitizeNumericInput(e.target.value, {
+                          allowDecimal: true,
+                          maxDecimals: 2,
+                          maxDigits: 2,
+                        })
+                      )
+                    }
                     className="glass-input h-11 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-family-blue"
                   />
                 </label>
@@ -866,11 +899,15 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                   </span>
                   <div className="flex gap-1.5">
                     <input
-                      type="number"
-                      min="1"
-                      max="360"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="1"
                       value={tenureVal}
-                      onChange={(e) => setTenureVal(e.target.value)}
+                      onChange={(e) =>
+                        setTenureVal(
+                          sanitizeNumericInput(e.target.value, { maxDigits: 3 })
+                        )
+                      }
                       className="glass-input h-11 w-full rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-family-blue"
                     />
                     <select
@@ -984,12 +1021,15 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                 Monthly Take-Home Salary (₹)
               </span>
               <input
-                type="number"
-                min="0"
-                max="10000000"
-                step="1000"
+                type="text"
+                inputMode="numeric"
+                placeholder="0"
                 value={takeHome}
-                onChange={(e) => setTakeHome(e.target.value)}
+                onChange={(e) =>
+                  setTakeHome(
+                    sanitizeNumericInput(e.target.value, { maxDigits: 8 })
+                  )
+                }
                 className="glass-input h-12 rounded-xl px-4 text-lg font-extrabold tabular-nums text-text-primary outline-none focus:border-saffron"
               />
             </label>
@@ -1035,21 +1075,21 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                     </span>
                   </p>
                 </div>
-                <button
-                  type="button"
+                <LiquidButton
+                  variant="saffron"
                   onClick={() =>
                     void applyTargetBudget(
                       rule503020.needs + rule503020.wants,
                       '80% spend cap applied'
                     )
                   }
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-saffron px-3.5 text-xs font-bold text-white hover:bg-saffron-dark whitespace-nowrap"
+                  className="h-9 rounded-xl px-3.5 text-xs"
                 >
                   <Check size={14} />
                   <span>
                     Set as {isFamilyBudgetTarget ? 'Family' : 'Personal'} Budget
                   </span>
-                </button>
+                </LiquidButton>
               </div>
             )}
           </section>
@@ -1072,32 +1112,54 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-text-secondary">Price (₹)</span>
                   <input
-                    type="number"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0"
                     value={origPrice}
-                    onChange={(e) => setOrigPrice(e.target.value)}
+                    onChange={(e) =>
+                      setOrigPrice(
+                        sanitizeNumericInput(e.target.value, {
+                          allowDecimal: true,
+                          maxDigits: 8,
+                        })
+                      )
+                    }
                     className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-text-secondary">Discount %</span>
                   <input
-                    type="number"
-                    min="0"
-                    max="100"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0"
                     value={discPct}
-                    onChange={(e) => setDiscPct(e.target.value)}
+                    onChange={(e) =>
+                      setDiscPct(
+                        sanitizeNumericInput(e.target.value, {
+                          allowDecimal: true,
+                          maxDigits: 3,
+                        })
+                      )
+                    }
                     className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-text-secondary">GST %</span>
                   <input
-                    type="number"
-                    min="0"
-                    max="100"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0"
                     value={itemGstPct}
-                    onChange={(e) => setItemGstPct(e.target.value)}
+                    onChange={(e) =>
+                      setItemGstPct(
+                        sanitizeNumericInput(e.target.value, {
+                          allowDecimal: true,
+                          maxDigits: 3,
+                        })
+                      )
+                    }
                     className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
                   />
                 </label>
@@ -1278,7 +1340,26 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
           </div>
         )}
 
+        {/* ═══════════════ EXTRA DAILY TOOLS ═══════════════ */}
+        {tab === 'subs' && <SubscriptionAuditTool onOpenPlanner={onOpenPlanner} />}
+        {tab === 'cards' && <CreditCardEvaluatorTool />}
+
         {/* ═══════════════ WEALTH & TAX CALCULATORS ═══════════════ */}
+        {tab === 'networth' && <NetWorthTrackerTool />}
+        {tab === 'salary' && (
+          <CtcSalaryTool
+            onApplyTakeHome={(monthlyInHand) => {
+              const rounded = String(Math.round(monthlyInHand));
+              setTakeHome(rounded);
+              setSimIncomeInput(rounded);
+              setToolGroup('daily');
+              setTab('rule');
+              showToast('Synced in-hand salary to 50/30/20 & Spend Test');
+            }}
+          />
+        )}
+        {tab === 'rentbuy' && <RentVsBuyTool />}
+        {tab === 'fire' && <FireRunwayTool />}
         {tab === 'sip' && <SipCalculator />}
         {tab === 'emergency' && <EmergencyGoalCalculator />}
         {tab === 'fdrd' && <FdRdCalculator />}

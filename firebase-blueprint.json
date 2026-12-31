@@ -638,6 +638,117 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "totalAmount", "paidBy", "participants", "createdAt"]
+    },
+    "SavingsVault": {
+      "title": "SavingsVault",
+      "description": "User-scoped savings vault / goal bucket with balance, target, and bounded recent activity log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetAmount": { "type": "number", "description": "Goal target amount in INR (> 0, <= 100000000)." },
+        "currentAmount": { "type": "number", "description": "Current balance in INR (>= 0, <= 100000000)." },
+        "monthlyTarget": { "type": "number", "description": "Target monthly contribution in INR (>= 0, <= 10000000)." },
+        "categoryEmoji": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "accentColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "spaceType": { "type": "string", "enum": ["PERSONAL", "FAMILY"] },
+        "targetDate": { "type": "string", "maxLength": 7, "pattern": "^([0-9]{4}-(0[1-9]|1[0-2]))?$" },
+        "locked": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 100 },
+        "recentActivity": { "type": "array", "description": "Bounded list (max 15) of recent { id, type, amount, note, createdAt } items." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "targetAmount",
+        "currentAmount",
+        "monthlyTarget",
+        "categoryEmoji",
+        "accentColor",
+        "spaceType",
+        "targetDate",
+        "locked",
+        "note",
+        "recentActivity",
+        "createdAt"
+      ]
+    },
+    "NetWorthItem": {
+      "title": "NetWorthItem",
+      "description": "User-scoped asset or liability record for Net Worth balance sheet tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["ASSET", "LIABILITY"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "CASH_BANK", "INVESTMENTS", "SAVINGS_VAULTS", "PROPERTY", "GOLD_OTHER",
+            "HOME_LOAN", "CAR_LOAN", "PERSONAL_LOAN", "CREDIT_CARD", "OTHER_DEBT"
+          ]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "amount": { "type": "number", "description": "Valuation or balance in INR (>= 0, <= 1000000000)." },
+        "institution": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "category", "title", "amount", "institution", "note", "createdAt", "updatedAt"]
+    },
+    "ExpenseTemplate": {
+      "title": "ExpenseTemplate",
+      "description": "User-scoped quick expense shortcut template for 1-tap logging.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "categoryEmoji": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "amount": { "type": "number", "description": "Default amount in INR (> 0, <= 999999)." },
+        "note": { "type": "string", "maxLength": 100 },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "CASH", "CARD", "BANK"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "categoryId", "categoryName", "categoryEmoji", "amount", "note", "paymentMethod", "createdAt"]
+    },
+    "TripBudget": {
+      "title": "TripBudget",
+      "description": "User-scoped trip or event side budget with bounded expense items array (max 50).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "budget": { "type": "number", "description": "Total trip budget in INR (> 0, <= 10000000)." },
+        "startDate": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$" },
+        "endDate": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$" },
+        "emoji": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "accentColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "note": { "type": "string", "maxLength": 100 },
+        "items": { "type": "array", "description": "Bounded list (max 50) of { id, title, amount, categoryName, date } items." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "budget", "startDate", "endDate", "emoji", "accentColor", "note", "items", "createdAt"]
+    },
+    "WarrantyItem": {
+      "title": "WarrantyItem",
+      "description": "User-scoped receipt and warranty metadata record. Receipt photos stay locally in browser IndexedDB.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "merchant": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number", "description": "Purchase amount in INR (> 0, <= 100000000)." },
+        "purchaseDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "warrantyMonths": { "type": "integer", "description": "Warranty length in months (0 to 120)." },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "note": { "type": "string", "maxLength": 100 },
+        "hasLocalPhoto": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "merchant", "amount", "purchaseDate", "warrantyMonths", "categoryName", "note", "hasLocalPhoto", "createdAt"]
     }
   },
   "firestore": {
@@ -676,6 +787,26 @@
     "/users/{userId}/splits/{splitId}": {
       "schema": { "$ref": "#/entities/SplitRecord" },
       "description": "User-specific split-bill history and settlements (owner-only access)."
+    },
+    "/users/{userId}/vaults/{vaultId}": {
+      "schema": { "$ref": "#/entities/SavingsVault" },
+      "description": "User-specific savings vaults and goal buckets (owner-only access)."
+    },
+    "/users/{userId}/netWorthItems/{itemId}": {
+      "schema": { "$ref": "#/entities/NetWorthItem" },
+      "description": "User-specific asset and liability items for net worth tracking (owner-only access)."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/ExpenseTemplate" },
+      "description": "User-specific quick expense templates (owner-only access)."
+    },
+    "/users/{userId}/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/TripBudget" },
+      "description": "User-specific trip and event side budgets (owner-only access)."
+    },
+    "/users/{userId}/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/WarrantyItem" },
+      "description": "User-specific receipt and warranty metadata (owner-only access; photos stored locally in IndexedDB)."
     },
     "/families/{familyId}": {
       "schema": { "$ref": "#/entities/FamilyGroup" },

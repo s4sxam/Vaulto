@@ -10,7 +10,7 @@
 6. **Join Request Approval Gate**: Non-members requesting to join `/families/{familyId}` create `/families/{familyId}/joinRequests/{uid}` (`uid == request.auth.uid`, `status == 'PENDING'`). Only family admins can list/read/delete-to-approve-or-reject join requests; requesters can only read or cancel their own request.
 7. **No Family Enumeration**: `allow list` on `/families` requires `request.auth.uid in resource.data.members`, allowing authenticated users to reliably recover their active families upon re-login without exposing other families.
 8. **Personal vs. Family Expenses**: Personal expenses require `familyId == ''` and are readable only by `userId == request.auth.uid`. Family expenses require `familyId` to reference an existing family whose `members` includes `request.auth.uid`.
-9. **Owner-Editable Expenses & Owner Subcollections**: Expenses are editable/deletable only by their author (`userId == request.auth.uid`). User subcollections (`/categories`, `/reminders`, `/plans`, `/incomes`, `/categoryBudgets`, `/splits`) are strictly owner-only.
+9. **Owner-Editable Expenses & Owner Subcollections**: Expenses are editable/deletable only by their author (`userId == request.auth.uid`). User subcollections (`/categories`, `/reminders`, `/plans`, `/incomes`, `/categoryBudgets`, `/splits`, `/vaults`, `/netWorthItems`, `/templates`, `/trips`, `/receipts`) are strictly owner-only. Receipt photos stay locally in browser IndexedDB rather than Firestore documents.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Be Denied)
 

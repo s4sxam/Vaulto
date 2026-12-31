@@ -30,19 +30,21 @@ import {
 import { AVATAR_PRESETS, AvatarBadge } from '../components/AvatarBadge';
 import { CategoryBudgetsCard } from '../components/CategoryBudgetsCard';
 import { CategoryIconBox } from '../components/CategoryIcon';
+import { CsvImportPreviewModal } from '../components/CsvImportPreviewModal';
+import { PinLockSettingsCard } from '../components/PinLockSettingsCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { TactileSwitch } from '../components/TactileSwitch';
 import { ThemeSwitch } from '../components/ThemeSwitch';
 import { useVaulto } from '../context/VaultoContext';
 import { budgetRepository } from '../data/budgetRepository';
 import { financeRepository } from '../data/financeRepository';
-import { PaymentMethod, SpaceType } from '../types/models';
+import { ParsedImportRow, parseImportStatement } from '../domain/csvImport';
+import { learnMerchantRule } from '../domain/merchantRules';
+import { SpaceType } from '../types/models';
 import { downloadJsonBackup } from '../utils/export';
 import {
   formatFirestoreActionError,
   isValidUsername,
-  MAX_TIMESTAMP_MS,
-  MIN_TIMESTAMP_MS,
   normalizeUsernameInput,
   sanitizePhotoUrl,
 } from '../utils/firestoreSanitizers';
@@ -50,116 +52,16 @@ import { formatRupees } from '../utils/formatters';
 import { compressProfilePhoto } from '../utils/imageUpload';
 import { countActionableReminders } from '../utils/reminderStatus';
 
-interface ImportPreviewRow {
-  dateMs: number;
-  categoryName: string;
-  note: string;
-  amount: number;
-  paymentMethod: PaymentMethod;
-}
-
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === ',' && !inQuotes) {
-      out.push(cur);
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  out.push(cur);
-  return out;
-}
-
-const VALID_METHODS: PaymentMethod[] = ['UPI', 'CASH', 'CARD', 'BANK'];
-
-function parseImportFile(text: string, isJson: boolean): ImportPreviewRow[] {
-  const rows: ImportPreviewRow[] = [];
-  if (isJson) {
-    const parsed = JSON.parse(text) as Record<string, unknown>;
-    const rawList = Array.isArray(parsed.expenses)
-      ? parsed.expenses
-      : Array.isArray(parsed.expensesCurrentMonth)
-      ? parsed.expensesCurrentMonth
-      : [];
-    for (const item of rawList) {
-      if (!item || typeof item !== 'object') continue;
-      const obj = item as Record<string, unknown>;
-      const amt = Number(obj.amount);
-      if (!Number.isFinite(amt) || amt <= 0) continue;
-      const rawDate = Number(obj.date ?? obj.spentAt);
-      const dateMs =
-        Number.isFinite(rawDate) && rawDate >= MIN_TIMESTAMP_MS && rawDate <= MAX_TIMESTAMP_MS
-          ? Math.round(rawDate)
-          : Date.now();
-      const rawMethod = String(obj.paymentMethod ?? 'UPI').toUpperCase() as PaymentMethod;
-      rows.push({
-        dateMs,
-        categoryName: String(obj.categoryName ?? 'Other').trim() || 'Other',
-        note: String(obj.note ?? '').trim().slice(0, 100),
-        amount: Math.min(amt, 999_999),
-        paymentMethod: VALID_METHODS.includes(rawMethod) ? rawMethod : 'UPI',
-      });
-    }
-    return rows.slice(0, 100);
-  }
-
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) return rows;
-  const header = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
-  const dateIdx = header.findIndex((h) => h.includes('date'));
-  const catIdx = header.findIndex((h) => h.includes('category'));
-  const noteIdx = header.findIndex((h) => h.includes('note'));
-  const methodIdx = header.findIndex((h) => h.includes('method'));
-  const amtIdx = header.findIndex((h) => h.includes('amount'));
-  if (amtIdx === -1) return rows;
-
-  for (let i = 1; i < lines.length && rows.length < 100; i++) {
-    const cols = parseCsvLine(lines[i]);
-    const amt = Number((cols[amtIdx] ?? '').replace(/[₹,\s']/g, ''));
-    if (!Number.isFinite(amt) || amt <= 0) continue;
-    const rawDateStr = dateIdx >= 0 ? cols[dateIdx]?.trim() : '';
-    const parsedDate = rawDateStr ? Date.parse(rawDateStr) : NaN;
-    const safeDateMs =
-      !Number.isNaN(parsedDate) && parsedDate >= MIN_TIMESTAMP_MS && parsedDate <= MAX_TIMESTAMP_MS
-        ? Math.round(parsedDate)
-        : Date.now();
-    const rawMethod =
-      methodIdx >= 0 ? (cols[methodIdx] ?? '').trim().toUpperCase() : 'UPI';
-    const cleanNote = noteIdx >= 0 ? (cols[noteIdx] ?? '').replace(/^'/, '').trim() : '';
-    const cleanCat = catIdx >= 0 ? (cols[catIdx] ?? '').replace(/^'/, '').trim() : 'Other';
-    rows.push({
-      dateMs: safeDateMs,
-      categoryName: cleanCat || 'Other',
-      note: cleanNote.slice(0, 100),
-      amount: Math.min(amt, 999_999),
-      paymentMethod: VALID_METHODS.includes(rawMethod as PaymentMethod)
-        ? (rawMethod as PaymentMethod)
-        : 'UPI',
-    });
-  }
-  return rows;
-}
-
 interface SettingsScreenProps {
   onBack: () => void;
   onOpenFamilySetup: () => void;
+  onLockNow?: () => void;
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onBack,
   onOpenFamilySetup,
+  onLockNow,
 }) => {
   const {
     firebaseUser,
@@ -220,7 +122,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<string | null>(null);
   const [backingUp, setBackingUp] = useState(false);
-  const [importRows, setImportRows] = useState<ImportPreviewRow[] | null>(null);
+  const [importRows, setImportRows] = useState<ParsedImportRow[] | null>(null);
   const [importFileName, setImportFileName] = useState('');
   const [importing, setImporting] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -541,6 +443,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {notifState === 'granted' ? 'Test Alert' : 'Enable'}
             </button>
           </div>
+
+          <PinLockSettingsCard
+            onLockNow={() => onLockNow?.()}
+            showToast={showToast}
+          />
 
           <div className="border-t border-divider pt-3">
             <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-text-secondary">
@@ -1370,9 +1277,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     if (!file) return;
                     try {
                       const text = await file.text();
-                      const rows = parseImportFile(
+                      const rows = parseImportStatement(
                         text,
-                        file.name.toLowerCase().endsWith('.json')
+                        file.name.toLowerCase().endsWith('.json'),
+                        expenses,
+                        categories
                       );
                       if (rows.length === 0) {
                         showToast('No valid expense rows found in file', 'warning');
@@ -1391,64 +1300,45 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
 
             {importRows && (
-              <div className="glass-panel-subtle flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5">
-                <div className="min-w-0 text-xs">
-                  <p className="truncate font-bold text-text-primary">
-                    {importFileName}
-                  </p>
-                  <p className="text-text-secondary tabular-nums">
-                    {importRows.length} rows · Total{' '}
-                    {formatRupees(importRows.reduce((s, r) => s + r.amount, 0))}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={importing}
-                    onClick={() => setImportRows(null)}
-                    className="rounded-lg bg-surface-variant px-3 py-1.5 text-xs font-semibold text-text-secondary"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={importing}
-                    onClick={async () => {
-                      setImporting(true);
-                      try {
-                        for (const row of importRows) {
-                          const cat =
-                            categories.find(
-                              (c) =>
-                                c.name.toLowerCase() === row.categoryName.toLowerCase()
-                            ) ?? categories[0];
-                          if (!cat) continue;
-                          await addExpense(
-                            cat,
-                            row.amount,
-                            row.note,
-                            row.dateMs,
-                            row.paymentMethod
-                          );
-                        }
-                        showToast(`Imported ${importRows.length} expenses`);
-                        setImportRows(null);
-                      } catch (err) {
-                        showToast(
-                          formatFirestoreActionError(err, 'Could not import expenses.'),
-                          'warning'
-                        );
-                      } finally {
-                        setImporting(false);
+              <CsvImportPreviewModal
+                fileName={importFileName}
+                initialRows={importRows}
+                categories={categories}
+                importing={importing}
+                onCancel={() => setImportRows(null)}
+                onConfirm={async (selectedRows) => {
+                  setImporting(true);
+                  try {
+                    for (const row of selectedRows) {
+                      const cat =
+                        categories.find(
+                          (c) =>
+                            c.name.toLowerCase() === row.categoryName.toLowerCase()
+                        ) ?? categories[0];
+                      if (!cat) continue;
+                      await addExpense(
+                        cat,
+                        row.amount,
+                        row.note,
+                        row.dateMs,
+                        row.paymentMethod
+                      );
+                      if (row.note.trim()) {
+                        learnMerchantRule(row.note, cat.name, row.paymentMethod);
                       }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-family-blue px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
-                  >
-                    {importing && <Loader2 size={12} className="animate-spin" />}
-                    <span>Import {importRows.length}</span>
-                  </button>
-                </div>
-              </div>
+                    }
+                    showToast(`Imported ${selectedRows.length} expenses`);
+                    setImportRows(null);
+                  } catch (err) {
+                    showToast(
+                      formatFirestoreActionError(err, 'Could not import expenses.'),
+                      'warning'
+                    );
+                  } finally {
+                    setImporting(false);
+                  }
+                }}
+              />
             )}
           </div>
         </SettingsSection>

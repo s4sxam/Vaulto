@@ -4,52 +4,86 @@ import {
   ArrowRight,
   Bell,
   Calculator,
+  CalendarClock,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
   Eye,
   EyeOff,
+  Loader2,
+  PiggyBank,
   Plus,
   Receipt,
   Search,
   Settings,
   ShoppingBag,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { AnomalyAlertsBanner } from '../components/AnomalyAlertsBanner';
 import { BudgetCard } from '../components/BudgetCard';
 import { BudgetPaceBanner } from '../components/BudgetPaceBanner';
 import { CategoryBudgetsCard } from '../components/CategoryBudgetsCard';
-import { CategoryIcon, resolveCategoryIcon } from '../components/CategoryIcon';
+import {
+  CategoryIcon,
+  CategoryIconBox,
+  resolveCategoryIcon,
+} from '../components/CategoryIcon';
 import { ExpenseRow } from '../components/ExpenseRow';
 import { FamilyMemberSpendCard } from '../components/FamilyMemberSpendCard';
 import { IncomeSection } from '../components/IncomeSection';
+import { LiquidButton } from '../components/LiquidButton';
 import { MiniStat } from '../components/MiniStat';
+import { QuickTemplatesBar } from '../components/QuickTemplatesBar';
+import { SafeToSpendCard } from '../components/SafeToSpendCard';
+import { SmoothAccordion } from '../components/SmoothAccordion';
 import { SpaceToggle } from '../components/SpaceToggle';
+import { SpendingAlertsBanner } from '../components/SpendingAlertsBanner';
 import { SpendingSparkline } from '../components/SpendingSparkline';
+import { StreakCard } from '../components/StreakCard';
 import { ThemeSwitch } from '../components/ThemeSwitch';
 import { VaultoLogo } from '../components/VaultoLogo';
 import { useVaulto } from '../context/VaultoContext';
-import { Expense, PaymentMethod, SpaceType } from '../types/models';
+import { budgetRepository } from '../data/budgetRepository';
+import {
+  ExpenseSortMode,
+  filterAndSortExpenses,
+  SmartFilterPreset,
+} from '../domain/expenseFilters';
+import { addAmounts } from '../domain/money';
+import { computeVaultSummary } from '../domain/vaults';
+import { Expense, ExpenseTemplate, PaymentMethod, SpaceType } from '../types/models';
 import { PAYMENT_METHODS } from '../utils/constants';
 import {
   formatMonthYear,
   formatRupees,
   isCurrentRealMonth,
+  sanitizeNumericInput,
 } from '../utils/formatters';
 import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { getReminderStatus } from '../utils/reminderStatus';
 
 interface HomeScreenProps {
   onAddExpense: () => void;
+  onUseTemplate: (template: ExpenseTemplate) => void;
   onEditExpense: (expense: Expense) => void;
   onAnalytics: () => void;
   onSettings: () => void;
   onTools: () => void;
   onPlanner: () => void;
   onFamily: () => void;
+  onOpenCommandSearch?: () => void;
 }
 
-type SortMode = 'newest' | 'highest' | 'lowest';
+type SortMode = ExpenseSortMode;
+
+const SMART_PRESETS: { id: SmartFilterPreset; label: string }[] = [
+  { id: 'gt1000', label: '> ₹1,000' },
+  { id: 'gt2000', label: '> ₹2,000' },
+  { id: 'thisWeek', label: 'This Week' },
+  { id: 'upi', label: 'UPI Only' },
+  { id: 'card', label: 'Card Only' },
+];
 
 function getDateGroupLabel(epochMs: number): { key: string; label: string } {
   const d = new Date(epochMs);
@@ -73,12 +107,14 @@ function getDateGroupLabel(epochMs: number): { key: string; label: string } {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onAddExpense,
+  onUseTemplate,
   onEditExpense,
   onAnalytics,
   onSettings,
   onTools,
   onPlanner,
   onFamily,
+  onOpenCommandSearch,
 }) => {
   const {
     profile,
@@ -92,9 +128,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     togglePrivacyMode,
     pendingCategoryFilter,
     setPendingCategoryFilter,
+    setPendingPlannerTab,
     expenses,
     reminders,
     plans,
+    vaults,
+    templates,
+    categoryBudgets,
+    alertRules,
+    updateAlertRules,
     totalSpent,
     remaining,
     effectiveBudget,
@@ -107,12 +149,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     showToast,
     dailyAverage,
     deleteExpense,
+    deleteTemplate,
   } = useVaulto();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [methodFilter, setMethodFilter] = useState<PaymentMethod | 'ALL'>('ALL');
+  const [smartPreset, setSmartPreset] = useState<SmartFilterPreset>('none');
+  const [minAmountInput, setMinAmountInput] = useState('');
+  const [maxAmountInput, setMaxAmountInput] = useState('');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [globalExpenses, setGlobalExpenses] = useState<Expense[] | null>(null);
+  const [globalSearching, setGlobalSearching] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('newest');
+  const [monthSlideDir, setMonthSlideDir] = useState<'prev' | 'next' | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -151,10 +201,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const monthLabel = formatMonthYear(month, year);
 
   const shiftMonth = (delta: number) => {
+    setMonthSlideDir(delta < 0 ? 'prev' : 'next');
     const next = new Date(year, month - 1 + delta, 1);
     setMonth(next.getMonth() + 1, next.getFullYear());
     setCategoryFilter('ALL');
     setMethodFilter('ALL');
+    setSmartPreset('none');
+    setGlobalExpenses(null);
+  };
+
+  const handleGlobalSearch = async () => {
+    const ownerOrFamilyId =
+      activeSpace === SpaceType.FAMILY ? family?.id ?? '' : profile?.uid ?? '';
+    if (!ownerOrFamilyId) return;
+    setGlobalSearching(true);
+    try {
+      const toMs = Date.now();
+      const fromMs = toMs - 183 * 86_400_000;
+      const rows = await budgetRepository.fetchExpensesForRange(
+        activeSpace,
+        ownerOrFamilyId,
+        fromMs,
+        toMs
+      );
+      setGlobalExpenses(rows);
+      showToast(`Loaded ${rows.length} expenses across the past 6 months`, 'info');
+    } catch (err) {
+      showToast(
+        formatFirestoreActionError(err, 'Could not search past months.'),
+        'warning'
+      );
+    } finally {
+      setGlobalSearching(false);
+    }
   };
 
   const handleUpdateBudget = async (amount: number) => {
@@ -195,7 +274,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     for (const e of expenses) {
       const prev = totals.get(e.categoryName);
       totals.set(e.categoryName, {
-        amount: (prev?.amount ?? 0) + e.amount,
+        amount: addAmounts(prev?.amount ?? 0, e.amount),
         iconKey: prev?.iconKey ?? e.categoryEmoji,
       });
     }
@@ -222,49 +301,60 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     [plans]
   );
 
+  const vaultSummary = useMemo(() => computeVaultSummary(vaults), [vaults]);
+
+  const spotlightVaults = useMemo(() => {
+    const active = vaults
+      .filter((v) => v.currentAmount < v.targetAmount)
+      .sort(
+        (a, b) =>
+          b.currentAmount / Math.max(b.targetAmount, 1) -
+          a.currentAmount / Math.max(a.targetAmount, 1)
+      );
+    const list = active.length > 0 ? active : vaults;
+    return list.slice(0, 2);
+  }, [vaults]);
+
+  const activeSourceExpenses = globalExpenses ?? expenses;
+
   const filterCategories = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const e of expenses) {
+    for (const e of activeSourceExpenses) {
       if (!seen.has(e.categoryName)) {
         seen.set(e.categoryName, e.categoryEmoji);
       }
     }
     return Array.from(seen.entries()).map(([name, iconKey]) => ({ name, iconKey }));
-  }, [expenses]);
+  }, [activeSourceExpenses]);
 
   const availableMethods = useMemo(() => {
     const set = new Set<PaymentMethod>();
-    for (const e of expenses) {
+    for (const e of activeSourceExpenses) {
       if (e.paymentMethod) set.add(e.paymentMethod);
     }
     return PAYMENT_METHODS.filter((m) => set.has(m.id));
-  }, [expenses]);
+  }, [activeSourceExpenses]);
 
   const filteredExpenses = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = expenses.filter((exp) => {
-      if (categoryFilter !== 'ALL' && exp.categoryName !== categoryFilter) {
-        return false;
-      }
-      if (methodFilter !== 'ALL' && exp.paymentMethod !== methodFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        exp.categoryName.toLowerCase().includes(q) ||
-        exp.note.toLowerCase().includes(q) ||
-        exp.userName.toLowerCase().includes(q) ||
-        (exp.paymentMethod?.toLowerCase().includes(q) ?? false)
-      );
+    return filterAndSortExpenses(activeSourceExpenses, {
+      query: searchQuery,
+      category: categoryFilter,
+      method: methodFilter,
+      preset: smartPreset,
+      minAmount: minAmountInput ? Number(minAmountInput) : undefined,
+      maxAmount: maxAmountInput ? Number(maxAmountInput) : undefined,
+      sortMode,
     });
-    if (sortMode === 'highest') {
-      return [...list].sort((a, b) => b.amount - a.amount);
-    }
-    if (sortMode === 'lowest') {
-      return [...list].sort((a, b) => a.amount - b.amount);
-    }
-    return [...list].sort((a, b) => b.date - a.date);
-  }, [expenses, categoryFilter, methodFilter, searchQuery, sortMode]);
+  }, [
+    activeSourceExpenses,
+    categoryFilter,
+    methodFilter,
+    searchQuery,
+    smartPreset,
+    minAmountInput,
+    maxAmountInput,
+    sortMode,
+  ]);
 
   const groupedExpenses = useMemo(() => {
     if (sortMode !== 'newest') return null;
@@ -278,7 +368,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         map.set(g.key, bucket);
         groups.push(bucket);
       }
-      bucket.total += exp.amount;
+      bucket.total = addAmounts(bucket.total, exp.amount);
       bucket.items.push(exp);
     }
     return groups;
@@ -287,7 +377,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const hasFilters =
     categoryFilter !== 'ALL' ||
     methodFilter !== 'ALL' ||
-    searchQuery.trim().length > 0;
+    smartPreset !== 'none' ||
+    minAmountInput.length > 0 ||
+    maxAmountInput.length > 0 ||
+    searchQuery.trim().length > 0 ||
+    globalExpenses !== null;
   const topCatColor = topCategory
     ? resolveCategoryIcon(topCategory.iconKey, topCategory.name).color
     : '#FF6B00';
@@ -314,34 +408,66 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="button"
               onClick={() => shiftMonth(-1)}
               aria-label="Previous month"
-              className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron sm:h-9 sm:w-9"
+              className="group flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-text-secondary transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-surface-variant hover:text-text-primary active:scale-[0.90] focus-visible:outline-2 focus-visible:outline-saffron"
             >
-              <ChevronLeft className="h-4.5 w-4.5" />
+              <ChevronLeft className="h-4.5 w-4.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-x-0.5" />
             </button>
             <button
               type="button"
               onClick={() => shiftMonth(1)}
               disabled={isCurrentMonth}
               aria-label="Next month"
-              className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent sm:h-9 sm:w-9"
+              className="group flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-text-secondary transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-surface-variant hover:text-text-primary active:scale-[0.90] focus-visible:outline-2 focus-visible:outline-saffron disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
             >
-              <ChevronRight className="h-4.5 w-4.5" />
+              <ChevronRight className="h-4.5 w-4.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-0.5" />
             </button>
             <div className="mx-0.5 h-5 w-px bg-divider sm:mx-1" aria-hidden="true" />
+            {onOpenCommandSearch && (
+              <button
+                type="button"
+                onClick={onOpenCommandSearch}
+                aria-label="Global search"
+                title="Search everywhere (⌘K)"
+                className="group flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-text-secondary transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-surface-variant hover:text-text-primary active:scale-[0.90] focus-visible:outline-2 focus-visible:outline-saffron"
+              >
+                <Search className="h-4.5 w-4.5 transition-transform duration-200 group-hover:scale-105" />
+              </button>
+            )}
             <button
               type="button"
               onClick={togglePrivacyMode}
               aria-label={privacyMode ? 'Show amounts' : 'Hide amounts'}
               title={privacyMode ? 'Show amounts' : 'Hide amounts'}
-              className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron sm:h-9 sm:w-9 ${
-                privacyMode ? 'bg-saffron-container text-saffron-dark dark:text-saffron-light' : 'text-text-secondary'
-              }`}
+              className="group relative flex h-9 w-9 cursor-pointer items-center justify-center overflow-hidden rounded-xl text-text-secondary transition-[color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-surface-variant hover:text-text-primary active:scale-[0.90] focus-visible:outline-2 focus-visible:outline-saffron"
             >
-              {privacyMode ? (
-                <EyeOff className="h-4.5 w-4.5" />
-              ) : (
-                <Eye className="h-4.5 w-4.5" />
-              )}
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 rounded-xl bg-saffron-container transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  privacyMode ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+              <span
+                className={`relative z-10 flex items-center justify-center transition-[transform,opacity,color] duration-[300ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  privacyMode
+                    ? 'scale-105 text-saffron-dark dark:text-saffron-light'
+                    : 'scale-100'
+                }`}
+              >
+                <EyeOff
+                  className={`h-4.5 w-4.5 transition-[transform,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    privacyMode
+                      ? 'scale-100 rotate-0 opacity-100'
+                      : 'absolute scale-75 -rotate-12 opacity-0'
+                  }`}
+                />
+                <Eye
+                  className={`h-4.5 w-4.5 transition-[transform,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    privacyMode
+                      ? 'absolute scale-75 rotate-12 opacity-0'
+                      : 'scale-100 rotate-0 opacity-100'
+                  }`}
+                />
+              </span>
             </button>
             <ThemeSwitch
               size="sm"
@@ -354,9 +480,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onClick={onSettings}
               aria-label="Settings"
               title="Settings"
-              className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron sm:h-9 sm:w-9"
+              className="group flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-text-secondary transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-surface-variant hover:text-text-primary active:scale-[0.90] focus-visible:outline-2 focus-visible:outline-saffron"
             >
-              <Settings className="h-4.5 w-4.5" />
+              <Settings className="h-4.5 w-4.5 will-change-transform transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-45" />
             </button>
           </div>
         </div>
@@ -374,6 +500,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           />
         </div>
 
+        {/* Month-scoped content with directional slide */}
+        <div
+          key={`${year}-${month}`}
+          className={`flex flex-col gap-4 ${
+            monthSlideDir === 'next'
+              ? 'animate-slide-next'
+              : monthSlideDir === 'prev'
+              ? 'animate-slide-prev'
+              : ''
+          }`}
+        >
         {/* Premium Budget Card */}
         <div className="animate-rise-in stagger-1">
           <BudgetCard
@@ -392,6 +529,86 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             }
           />
         </div>
+
+        {/* True Safe-to-Spend-Today Forecast */}
+        {effectiveBudget > 0 && (
+          <div className="animate-rise-in stagger-1">
+            <SafeToSpendCard
+              effectiveBudget={effectiveBudget}
+              remainingBudget={remaining}
+              reminders={reminders}
+              month={month}
+              year={year}
+              onOpenPlanner={onPlanner}
+            />
+          </div>
+        )}
+
+        {/* Tactile Quick Actions Strip */}
+        <div className="animate-rise-in stagger-1 grid grid-cols-3 gap-2.5">
+          <LiquidButton
+            variant="saffron"
+            onClick={onAddExpense}
+            className="h-11 rounded-2xl px-3 text-xs sm:text-sm"
+          >
+            <Plus className="h-4 w-4 shrink-0 will-change-transform transition-transform duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-90" />
+            <span>Add Expense</span>
+          </LiquidButton>
+
+          <LiquidButton
+            variant="glass"
+            onClick={onTools}
+            className="h-11 rounded-2xl px-3 text-xs sm:text-sm"
+          >
+            <Calculator className="h-4 w-4 shrink-0 text-family-blue will-change-transform transition-transform duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-0.5 group-hover:scale-110" />
+            <span>Spend Test</span>
+          </LiquidButton>
+
+          <LiquidButton
+            variant="glass"
+            onClick={onPlanner}
+            className="h-11 rounded-2xl px-3 text-xs sm:text-sm"
+          >
+            <CalendarClock className="h-4 w-4 shrink-0 text-personal-purple will-change-transform transition-transform duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-rotate-12 group-hover:scale-110" />
+            <span>Bills &amp; Plans</span>
+          </LiquidButton>
+        </div>
+
+        {/* Quick Expense Templates (1-tap shortcuts) */}
+        {templates.length > 0 && (
+          <div className="animate-rise-in stagger-1">
+            <QuickTemplatesBar
+              templates={templates}
+              compact
+              onUseTemplate={onUseTemplate}
+              onDeleteTemplate={(id) =>
+                void deleteTemplate(id).catch((err) =>
+                  showToast(formatFirestoreActionError(err, 'Could not remove template.'), 'warning')
+                )
+              }
+            />
+          </div>
+        )}
+
+        {/* Custom Spending Alerts Banner */}
+        <div className="animate-rise-in stagger-2">
+          <SpendingAlertsBanner
+            rules={alertRules}
+            onSaveRules={updateAlertRules}
+            budget={effectiveBudget}
+            totalSpent={totalSpent}
+            expenses={expenses}
+            categoryBudgets={categoryBudgets}
+          />
+        </div>
+
+        {/* Duplicate Expense & Price-Hike Alerts */}
+        <AnomalyAlertsBanner
+          expenses={expenses}
+          reminders={reminders}
+          onDeleteExpense={(id) => void handleDeleteExpense(id)}
+          onOpenPlanner={onPlanner}
+        />
 
         {/* Smart Budget Pace & Allowance Banner */}
         <div className="animate-rise-in stagger-2">
@@ -488,6 +705,105 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         )}
 
+        {/* Savings Vaults Spotlight Card */}
+        <div className="animate-rise-in stagger-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPendingPlannerTab('vaults');
+              onPlanner();
+            }}
+            className="glass-panel card-lift tactile-press group flex w-full flex-col gap-3 rounded-2xl p-4 text-left"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-deep-green/12 text-deep-green dark:bg-deep-green/20">
+                  <PiggyBank size={19} strokeWidth={2.2} />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-sm font-bold text-text-primary">
+                      Savings Vaults
+                    </p>
+                    {vaults.length > 0 && (
+                      <span className="rounded-lg bg-deep-green/12 px-2 py-0.5 text-[10px] font-bold text-deep-green tabular-nums">
+                        {vaultSummary.activeCount > 0
+                          ? `${vaultSummary.activeCount} active`
+                          : `${vaultSummary.completedCount} reached`}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs font-medium text-text-secondary">
+                    {vaults.length > 0 ? (
+                      <>
+                        Total vaulted{' '}
+                        <span className="privacy-amt font-bold text-text-primary tabular-nums">
+                          {formatRupees(vaultSummary.totalSaved)}
+                        </span>
+                        {vaultSummary.totalTarget > 0 && (
+                          <span className="privacy-amt tabular-nums">
+                            {' '}
+                            of {formatRupees(vaultSummary.totalTarget)}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      'Create goal buckets for emergency fund, trips & big buys'
+                    )}
+                  </p>
+                </div>
+              </div>
+              <ArrowRight
+                size={15}
+                className="shrink-0 text-text-secondary transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-0.5"
+              />
+            </div>
+
+            {spotlightVaults.length > 0 && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {spotlightVaults.map((v) => {
+                  const pct = Math.min(
+                    (v.currentAmount / Math.max(v.targetAmount, 1)) * 100,
+                    100
+                  );
+                  return (
+                    <div
+                      key={v.id}
+                      className="glass-panel-subtle flex items-center gap-2.5 rounded-xl px-3 py-2"
+                    >
+                      <CategoryIconBox
+                        iconKey={v.categoryEmoji}
+                        name={v.title}
+                        size="sm"
+                        colorHex={v.accentColor}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-bold text-text-primary">
+                            {v.title}
+                          </span>
+                          <span className="shrink-0 text-[11px] font-bold tabular-nums text-text-secondary">
+                            {Math.round(pct)}%
+                          </span>
+                        </div>
+                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-divider">
+                          <div
+                            className="h-full rounded-full transition-[width] duration-[520ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: v.accentColor || '#0D9488',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </button>
+        </div>
+
         {/* Quick stats */}
         <div
           className={`animate-rise-in stagger-3 grid gap-3 ${
@@ -531,6 +847,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         {/* 7-day interactive sparkline when expenses exist */}
         {expenses.length > 0 && (
+          <div className="animate-rise-in stagger-3">
+            <StreakCard
+              expenses={expenses}
+              budget={effectiveBudget}
+              month={month}
+              year={year}
+              compact
+            />
+          </div>
+        )}
+
+        {expenses.length > 0 && (
           <div className="animate-rise-in stagger-4">
             <SpendingSparkline
               expenses={expenses}
@@ -569,23 +897,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <p className="mt-1 text-sm text-text-secondary">
               Start tracking your {activeSpace === SpaceType.FAMILY ? 'family' : 'personal'} spending for {monthLabel}.
             </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
+            <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+              <LiquidButton
+                variant="saffron"
                 onClick={onAddExpense}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-saffron px-4 text-sm font-bold text-white shadow-[0_6px_16px_rgba(255,107,0,0.28)] transition-all hover:bg-saffron-dark active:scale-[0.97]"
+                className="h-11 rounded-xl px-4 text-sm"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-4 w-4 transition-transform duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-90" />
                 <span>Add first expense</span>
-              </button>
-              <button
-                type="button"
+              </LiquidButton>
+              <LiquidButton
+                variant="glass"
                 onClick={onTools}
-                className="glass-panel-subtle inline-flex h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-text-primary transition-all hover:bg-surface-variant"
+                className="h-11 rounded-xl px-4 text-sm font-semibold"
               >
-                <Calculator className="h-4 w-4" />
+                <Calculator className="h-4 w-4 text-family-blue transition-transform duration-[300ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-0.5" />
                 <span>Test Monthly Spend</span>
-              </button>
+              </LiquidButton>
             </div>
           </div>
         ) : (
@@ -615,33 +943,121 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </div>
             </div>
 
-            {/* Live search & category filter */}
+            {/* Live search, smart presets & optional cross-month lookup */}
             <div className="flex flex-col gap-2">
-              <div className="relative">
-                <Search
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-text-secondary"
-                />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search note, category, method... (press /)"
-                  aria-label="Search expenses"
-                  className="glass-input h-10 w-full rounded-xl pl-10 pr-9 text-sm text-text-primary outline-none placeholder:text-text-secondary/65 focus:border-saffron"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear search"
-                    className="absolute top-1/2 right-2.5 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-text-secondary hover:bg-black/5 hover:text-text-primary"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
+              <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-text-secondary"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search note, category, amount... (press /)"
+                    aria-label="Search expenses"
+                    className="glass-input h-10 w-full rounded-xl pl-10 pr-9 text-sm text-text-primary outline-none placeholder:text-text-secondary/65 focus:border-saffron"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute top-1/2 right-2.5 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-text-secondary hover:bg-black/5 hover:text-text-primary"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                  aria-label="Toggle smart filters"
+                  aria-pressed={showAdvancedFilters}
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                    showAdvancedFilters || minAmountInput || maxAmountInput || globalExpenses
+                      ? 'bg-saffron text-white'
+                      : 'glass-panel-subtle text-text-secondary hover:bg-surface-variant hover:text-text-primary'
+                  }`}
+                >
+                  <SlidersHorizontal size={16} />
+                </button>
               </div>
+
+              {/* Smart quick presets */}
+              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {SMART_PRESETS.map((p) => {
+                  const active = smartPreset === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setSmartPreset(active ? 'none' : p.id)}
+                      className={`h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-all ${
+                        active
+                          ? 'bg-[#141527] text-white dark:bg-saffron'
+                          : 'glass-panel-subtle text-text-secondary hover:bg-surface-variant hover:text-text-primary'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  disabled={globalSearching}
+                  onClick={() =>
+                    globalExpenses ? setGlobalExpenses(null) : void handleGlobalSearch()
+                  }
+                  className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-all ${
+                    globalExpenses
+                      ? 'bg-family-blue text-white'
+                      : 'glass-panel-subtle text-family-blue hover:bg-family-blue/12'
+                  }`}
+                >
+                  {globalSearching ? (
+                    <Loader2 size={11} className="animate-spin" />
+                  ) : null}
+                  <span>{globalExpenses ? 'Past 6 mo ✓' : 'Search 6 months'}</span>
+                </button>
+              </div>
+
+              <SmoothAccordion open={showAdvancedFilters}>
+                <div className="glass-panel-subtle grid grid-cols-2 gap-2 rounded-xl p-3">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-semibold text-text-secondary">
+                      Min Amount (₹)
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={minAmountInput}
+                      onChange={(e) =>
+                        setMinAmountInput(sanitizeNumericInput(e.target.value, { allowDecimal: true, maxDigits: 8 }))
+                      }
+                      placeholder="0"
+                      className="glass-input h-8 rounded-lg px-2.5 text-xs tabular-nums text-text-primary outline-none focus:border-saffron"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-semibold text-text-secondary">
+                      Max Amount (₹)
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={maxAmountInput}
+                      onChange={(e) =>
+                        setMaxAmountInput(sanitizeNumericInput(e.target.value, { allowDecimal: true, maxDigits: 8 }))
+                      }
+                      placeholder="Any"
+                      className="glass-input h-8 rounded-lg px-2.5 text-xs tabular-nums text-text-primary outline-none focus:border-saffron"
+                    />
+                  </label>
+                </div>
+              </SmoothAccordion>
 
               {(filterCategories.length > 1 || availableMethods.length > 0) && (
                 <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -650,9 +1066,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     onClick={() => {
                       setCategoryFilter('ALL');
                       setMethodFilter('ALL');
+                      setSmartPreset('none');
                     }}
                     className={`h-8 shrink-0 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-all ${
-                      categoryFilter === 'ALL' && methodFilter === 'ALL'
+                      categoryFilter === 'ALL' &&
+                      methodFilter === 'ALL' &&
+                      smartPreset === 'none'
                         ? 'bg-[#141527] text-white dark:bg-saffron'
                         : 'glass-panel-subtle text-text-secondary hover:bg-surface-variant hover:text-text-primary'
                     }`}
@@ -712,6 +1131,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       setSearchQuery('');
                       setCategoryFilter('ALL');
                       setMethodFilter('ALL');
+                      setSmartPreset('none');
+                      setMinAmountInput('');
+                      setMaxAmountInput('');
+                      setGlobalExpenses(null);
                     }}
                     className="glass-panel-subtle mt-2 rounded-lg px-3 py-1.5 text-xs font-semibold text-text-primary hover:bg-surface-variant"
                   >
@@ -770,6 +1193,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             )}
           </section>
         )}
+        </div>
       </main>
     </div>
   );

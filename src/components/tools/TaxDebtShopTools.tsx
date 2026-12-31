@@ -14,7 +14,7 @@ import {
   DebtItemInput,
   simulateMultiDebt,
 } from '../../domain/calculators';
-import { formatRupees } from '../../utils/formatters';
+import { formatRupees, sanitizeNumericInput } from '../../utils/formatters';
 
 // ── 4. Income Tax Estimator (India Old vs New Regime — FY 2025-26) ────────────
 export const TaxEstimatorTool: React.FC = () => {
@@ -73,11 +73,13 @@ export const TaxEstimatorTool: React.FC = () => {
             Gross Annual Income (₹)
           </span>
           <input
-            type="number"
-            min="0"
-            step="10000"
+            type="text"
+            inputMode="numeric"
+            placeholder="0"
             value={annualIncome}
-            onChange={(e) => setAnnualIncome(e.target.value)}
+            onChange={(e) =>
+              setAnnualIncome(sanitizeNumericInput(e.target.value, { maxDigits: 9 }))
+            }
             className="glass-input h-11 rounded-xl px-3.5 text-base font-extrabold tabular-nums text-text-primary outline-none"
           />
         </label>
@@ -89,43 +91,52 @@ export const TaxEstimatorTool: React.FC = () => {
           <label className="flex flex-col gap-1">
             <span className="text-xs text-text-secondary">80C (max ₹1.5L)</span>
             <input
-              type="number"
-              min="0"
-              max="150000"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={sec80C}
-              onChange={(e) => setSec80C(e.target.value)}
+              onChange={(e) =>
+                setSec80C(sanitizeNumericInput(e.target.value, { maxDigits: 7 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-text-secondary">80D Health Insurance</span>
             <input
-              type="number"
-              min="0"
-              max="100000"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={sec80D}
-              onChange={(e) => setSec80D(e.target.value)}
+              onChange={(e) =>
+                setSec80D(sanitizeNumericInput(e.target.value, { maxDigits: 7 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-text-secondary">NPS 80CCD(1B) (max ₹50k)</span>
             <input
-              type="number"
-              min="0"
-              max="50000"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={nps}
-              onChange={(e) => setNps(e.target.value)}
+              onChange={(e) =>
+                setNps(sanitizeNumericInput(e.target.value, { maxDigits: 6 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-text-secondary">HRA / Home Loan Int.</span>
             <input
-              type="number"
-              min="0"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={hraOrLoan}
-              onChange={(e) => setHraOrLoan(e.target.value)}
+              onChange={(e) =>
+                setHraOrLoan(sanitizeNumericInput(e.target.value, { maxDigits: 8 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -195,7 +206,13 @@ export const TaxEstimatorTool: React.FC = () => {
 };
 
 // ── 5. Debt Payoff & Prepayment Planner ───────────────────────────────────────
-type DebtItem = DebtItemInput;
+interface DebtDraft {
+  id: string;
+  name: string;
+  balance: string;
+  apr: string;
+  minPayment: string;
+}
 
 export const DebtPayoffTool: React.FC = () => {
   const [mode, setMode] = useState<'prepay' | 'multi'>('prepay');
@@ -205,11 +222,13 @@ export const DebtPayoffTool: React.FC = () => {
   const [rate, setRate] = useState('9.5');
   const [tenureYears, setTenureYears] = useState('10');
   const [extraMonthly, setExtraMonthly] = useState('3000');
+  const [extraAnnualEmi, setExtraAnnualEmi] = useState('0');
+  const [lumpSum, setLumpSum] = useState('0');
 
   // Multi-debt planner
-  const [debts, setDebts] = useState<DebtItem[]>([
-    { id: 'd1', name: 'Credit Card', balance: 45000, apr: 36, minPayment: 3000 },
-    { id: 'd2', name: 'Personal Loan', balance: 150000, apr: 14, minPayment: 6500 },
+  const [debts, setDebts] = useState<DebtDraft[]>([
+    { id: 'd1', name: 'Credit Card', balance: '45000', apr: '36', minPayment: '3000' },
+    { id: 'd2', name: 'Personal Loan', balance: '150000', apr: '14', minPayment: '6500' },
   ]);
   const [debtExtra, setDebtExtra] = useState('5000');
 
@@ -219,16 +238,27 @@ export const DebtPayoffTool: React.FC = () => {
         Number(principal) || 0,
         Number(rate) || 0,
         Number(tenureYears) || 0,
-        Number(extraMonthly) || 0
+        Number(extraMonthly) || 0,
+        {
+          extraAnnualEmiCount: Number(extraAnnualEmi) || 0,
+          oneTimeLumpSum: Number(lumpSum) || 0,
+        }
       ),
-    [principal, rate, tenureYears, extraMonthly]
+    [principal, rate, tenureYears, extraMonthly, extraAnnualEmi, lumpSum]
   );
 
   const multi = useMemo(() => {
     const extra = Math.max(Number(debtExtra) || 0, 0);
+    const parsedDebts: DebtItemInput[] = debts.map((d) => ({
+      id: d.id,
+      name: d.name,
+      balance: Math.max(Number(d.balance) || 0, 0),
+      apr: Math.max(Number(d.apr) || 0, 0),
+      minPayment: Math.max(Number(d.minPayment) || 0, 0),
+    }));
     return {
-      avalanche: simulateMultiDebt(debts, extra, 'avalanche'),
-      snowball: simulateMultiDebt(debts, extra, 'snowball'),
+      avalanche: simulateMultiDebt(parsedDebts, extra, 'avalanche'),
+      snowball: simulateMultiDebt(parsedDebts, extra, 'snowball'),
     };
   }, [debts, debtExtra]);
 
@@ -283,10 +313,13 @@ export const DebtPayoffTool: React.FC = () => {
                 Loan Balance (₹)
               </span>
               <input
-                type="number"
-                min="0"
+                type="text"
+                inputMode="numeric"
+                placeholder="0"
                 value={principal}
-                onChange={(e) => setPrincipal(e.target.value)}
+                onChange={(e) =>
+                  setPrincipal(sanitizeNumericInput(e.target.value, { maxDigits: 9 }))
+                }
                 className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
               />
             </label>
@@ -295,12 +328,18 @@ export const DebtPayoffTool: React.FC = () => {
                 Interest (% p.a.)
               </span>
               <input
-                type="number"
-                min="0"
-                max="50"
-                step="0.1"
+                type="text"
+                inputMode="decimal"
+                placeholder="0"
                 value={rate}
-                onChange={(e) => setRate(e.target.value)}
+                onChange={(e) =>
+                  setRate(
+                    sanitizeNumericInput(e.target.value, {
+                      allowDecimal: true,
+                      maxDigits: 2,
+                    })
+                  )
+                }
                 className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
               />
             </label>
@@ -309,11 +348,13 @@ export const DebtPayoffTool: React.FC = () => {
                 Remaining Years
               </span>
               <input
-                type="number"
-                min="1"
-                max="40"
+                type="text"
+                inputMode="numeric"
+                placeholder="1"
                 value={tenureYears}
-                onChange={(e) => setTenureYears(e.target.value)}
+                onChange={(e) =>
+                  setTenureYears(sanitizeNumericInput(e.target.value, { maxDigits: 2 }))
+                }
                 className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
               />
             </label>
@@ -322,12 +363,45 @@ export const DebtPayoffTool: React.FC = () => {
                 Extra / Month (₹)
               </span>
               <input
-                type="number"
-                min="0"
+                type="text"
+                inputMode="numeric"
+                placeholder="0"
                 value={extraMonthly}
-                onChange={(e) => setExtraMonthly(e.target.value)}
+                onChange={(e) =>
+                  setExtraMonthly(sanitizeNumericInput(e.target.value, { maxDigits: 8 }))
+                }
                 className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
               />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-text-secondary">
+                One-time Lump Sum (₹)
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="0"
+                value={lumpSum}
+                onChange={(e) =>
+                  setLumpSum(sanitizeNumericInput(e.target.value, { maxDigits: 9 }))
+                }
+                className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-text-secondary">
+                Extra EMIs / Year
+              </span>
+              <select
+                value={extraAnnualEmi}
+                onChange={(e) => setExtraAnnualEmi(e.target.value)}
+                className="glass-input h-10 rounded-xl px-3 text-xs font-bold text-text-primary outline-none"
+              >
+                <option value="0">None</option>
+                <option value="1">1 extra EMI / yr</option>
+                <option value="2">2 extra EMIs / yr</option>
+                <option value="3">3 extra EMIs / yr</option>
+              </select>
             </label>
           </div>
 
@@ -362,49 +436,48 @@ export const DebtPayoffTool: React.FC = () => {
                   className="glass-input col-span-4 h-9 rounded-lg px-2.5 text-xs font-semibold text-text-primary outline-none"
                 />
                 <input
-                  type="number"
-                  min="0"
+                  type="text"
+                  inputMode="numeric"
                   value={d.balance}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const next = sanitizeNumericInput(e.target.value, { maxDigits: 9 });
                     setDebts((prev) =>
-                      prev.map((x) =>
-                        x.id === d.id ? { ...x, balance: Number(e.target.value) || 0 } : x
-                      )
-                    )
-                  }
+                      prev.map((x) => (x.id === d.id ? { ...x, balance: next } : x))
+                    );
+                  }}
                   placeholder="Balance"
                   aria-label={`${d.name} balance`}
                   className="glass-input col-span-3 h-9 rounded-lg px-2 text-xs font-bold tabular-nums text-text-primary outline-none"
                 />
                 <input
-                  type="number"
-                  min="0"
-                  step="0.5"
+                  type="text"
+                  inputMode="decimal"
                   value={d.apr}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const next = sanitizeNumericInput(e.target.value, {
+                      allowDecimal: true,
+                      maxDigits: 2,
+                    });
                     setDebts((prev) =>
-                      prev.map((x) =>
-                        x.id === d.id ? { ...x, apr: Number(e.target.value) || 0 } : x
-                      )
-                    )
-                  }
+                      prev.map((x) => (x.id === d.id ? { ...x, apr: next } : x))
+                    );
+                  }}
                   placeholder="APR %"
                   aria-label={`${d.name} APR`}
                   className="glass-input col-span-2 h-9 rounded-lg px-2 text-xs font-bold tabular-nums text-text-primary outline-none"
                 />
                 <input
-                  type="number"
-                  min="0"
+                  type="text"
+                  inputMode="numeric"
                   value={d.minPayment}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const next = sanitizeNumericInput(e.target.value, { maxDigits: 8 });
                     setDebts((prev) =>
                       prev.map((x) =>
-                        x.id === d.id
-                          ? { ...x, minPayment: Number(e.target.value) || 0 }
-                          : x
+                        x.id === d.id ? { ...x, minPayment: next } : x
                       )
-                    )
-                  }
+                    );
+                  }}
                   placeholder="Min/mo"
                   aria-label={`${d.name} minimum payment`}
                   className="glass-input col-span-2 h-9 rounded-lg px-2 text-xs font-bold tabular-nums text-text-primary outline-none"
@@ -430,9 +503,9 @@ export const DebtPayoffTool: React.FC = () => {
                   {
                     id: `d_${Date.now()}`,
                     name: `Debt ${prev.length + 1}`,
-                    balance: 50000,
-                    apr: 18,
-                    minPayment: 2500,
+                    balance: '50000',
+                    apr: '18',
+                    minPayment: '2500',
                   },
                 ])
               }
@@ -444,10 +517,13 @@ export const DebtPayoffTool: React.FC = () => {
             <label className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
               <span>Extra/mo (₹):</span>
               <input
-                type="number"
-                min="0"
+                type="text"
+                inputMode="numeric"
+                placeholder="0"
                 value={debtExtra}
-                onChange={(e) => setDebtExtra(e.target.value)}
+                onChange={(e) =>
+                  setDebtExtra(sanitizeNumericInput(e.target.value, { maxDigits: 8 }))
+                }
                 className="glass-input h-9 w-28 rounded-lg px-2.5 text-sm font-bold tabular-nums text-text-primary outline-none"
               />
             </label>
@@ -614,27 +690,35 @@ export const UnitPriceInflationTool: React.FC = () => {
                     className="glass-input col-span-5 h-9 rounded-lg px-2.5 text-xs font-semibold text-text-primary outline-none"
                   />
                   <input
-                    type="number"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={item.price}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const next = sanitizeNumericInput(e.target.value, {
+                        allowDecimal: true,
+                        maxDigits: 7,
+                      });
                       setPacks((prev) =>
-                        prev.map((x) => (x.id === item.id ? { ...x, price: e.target.value } : x))
-                      )
-                    }
+                        prev.map((x) => (x.id === item.id ? { ...x, price: next } : x))
+                      );
+                    }}
                     placeholder="₹"
                     aria-label={`${item.label} price`}
                     className="glass-input col-span-3 h-9 rounded-lg px-2 text-xs font-bold tabular-nums text-text-primary outline-none"
                   />
                   <input
-                    type="number"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={item.qty}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const next = sanitizeNumericInput(e.target.value, {
+                        allowDecimal: true,
+                        maxDigits: 7,
+                      });
                       setPacks((prev) =>
-                        prev.map((x) => (x.id === item.id ? { ...x, qty: e.target.value } : x))
-                      )
-                    }
+                        prev.map((x) => (x.id === item.id ? { ...x, qty: next } : x))
+                      );
+                    }}
                     placeholder={unitLabel}
                     aria-label={`${item.label} quantity`}
                     className="glass-input col-span-3 h-9 rounded-lg px-2 text-xs font-bold tabular-nums text-text-primary outline-none"
@@ -702,10 +786,13 @@ export const UnitPriceInflationTool: React.FC = () => {
             Today&apos;s Cost (₹)
           </span>
           <input
-            type="number"
-            min="0"
+            type="text"
+            inputMode="numeric"
+            placeholder="0"
             value={todayCost}
-            onChange={(e) => setTodayCost(e.target.value)}
+            onChange={(e) =>
+              setTodayCost(sanitizeNumericInput(e.target.value, { maxDigits: 8 }))
+            }
             className="glass-input h-10 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none"
           />
         </label>
@@ -716,23 +803,31 @@ export const UnitPriceInflationTool: React.FC = () => {
               Inflation (% / year)
             </span>
             <input
-              type="number"
-              min="0"
-              max="30"
-              step="0.5"
+              type="text"
+              inputMode="decimal"
+              placeholder="0"
               value={inflationRate}
-              onChange={(e) => setInflationRate(e.target.value)}
+              onChange={(e) =>
+                setInflationRate(
+                  sanitizeNumericInput(e.target.value, {
+                    allowDecimal: true,
+                    maxDigits: 2,
+                  })
+                )
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-xs font-semibold text-text-secondary">Years</span>
             <input
-              type="number"
-              min="1"
-              max="50"
+              type="text"
+              inputMode="numeric"
+              placeholder="1"
               value={inflYears}
-              onChange={(e) => setInflYears(e.target.value)}
+              onChange={(e) =>
+                setInflYears(sanitizeNumericInput(e.target.value, { maxDigits: 2 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>

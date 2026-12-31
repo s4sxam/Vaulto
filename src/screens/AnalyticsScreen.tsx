@@ -1,36 +1,70 @@
-import React, { useMemo } from 'react';
-import { ArrowLeft, BarChart3, ChevronRight, CreditCard, Download } from 'lucide-react';
-import {
-  CategoryRadialChart,
-  WeekdaySpendingChart,
-} from '../components/AnalyticsExtraCharts';
+import React, { Suspense, lazy, useMemo } from 'react';
+import { ArrowLeft, BarChart3, ChevronRight, CreditCard, Download, Printer } from 'lucide-react';
+import { CalendarHeatmapCard } from '../components/CalendarHeatmapCard';
 import { CategoryBudgetsCard } from '../components/CategoryBudgetsCard';
-import { CategoryDonutChart } from '../components/CategoryDonutChart';
 import { CategoryIconBox } from '../components/CategoryIcon';
 import { FamilyMemberSpendCard } from '../components/FamilyMemberSpendCard';
 import { MonthComparisonCard } from '../components/MonthComparisonCard';
-import { MultiMonthTrendCard } from '../components/MultiMonthTrendCard';
+import { MonthlyWrappedCard } from '../components/MonthlyWrappedCard';
 import { SpaceMonthControls } from '../components/SpaceMonthControls';
-import { SpendingTrendCharts } from '../components/SpendingTrendCharts';
+import { StreakCard } from '../components/StreakCard';
 import { useVaulto } from '../context/VaultoContext';
 import { SpaceType } from '../types/models';
 import { BAR_COLORS, PAYMENT_METHODS } from '../utils/constants';
 import { downloadExpensesCsv } from '../utils/export';
+import { addAmounts } from '../domain/money';
 import {
   formatMonthYear,
   formatRupees,
   getDaysInMonth,
   isCurrentRealMonth,
 } from '../utils/formatters';
+import { printMonthlyStatement } from '../utils/printStatement';
+
+const MultiMonthTrendCard = lazy(() =>
+  import('../components/MultiMonthTrendCard').then((m) => ({
+    default: m.MultiMonthTrendCard,
+  }))
+);
+const CategoryDonutChart = lazy(() =>
+  import('../components/CategoryDonutChart').then((m) => ({
+    default: m.CategoryDonutChart,
+  }))
+);
+const SpendingTrendCharts = lazy(() =>
+  import('../components/SpendingTrendCharts').then((m) => ({
+    default: m.SpendingTrendCharts,
+  }))
+);
+const WeekdaySpendingChart = lazy(() =>
+  import('../components/AnalyticsExtraCharts').then((m) => ({
+    default: m.WeekdaySpendingChart,
+  }))
+);
+const CategoryRadialChart = lazy(() =>
+  import('../components/AnalyticsExtraCharts').then((m) => ({
+    default: m.CategoryRadialChart,
+  }))
+);
+
+const ChartSkeleton: React.FC<{ height?: string }> = ({ height = 'h-64' }) => (
+  <div className={`glass-panel ${height} w-full animate-pulse rounded-[24px] p-5`} />
+);
 
 interface AnalyticsScreenProps {
   onBack: () => void;
+  onAddExpenseOnDate?: (dateStr: string) => void;
 }
 
-export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
+export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
+  onBack,
+  onAddExpenseOnDate,
+}) => {
   const {
     expenses,
     totalSpent,
+    totalIncome,
+    effectiveBudget,
     currentBudget,
     remaining,
     activeSpace,
@@ -38,6 +72,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
     profile,
     month,
     year,
+    splits,
     setPendingCategoryFilter,
   } = useVaulto();
 
@@ -46,7 +81,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
     for (const e of expenses) {
       const prev = totals.get(e.categoryName);
       totals.set(e.categoryName, {
-        amount: (prev?.amount ?? 0) + e.amount,
+        amount: addAmounts(prev?.amount ?? 0, e.amount),
         iconKey: prev?.iconKey ?? e.categoryEmoji,
       });
     }
@@ -63,7 +98,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
     const map = new Map<number, number>();
     for (const e of expenses) {
       const day = new Date(e.date).getDate();
-      map.set(day, (map.get(day) ?? 0) + e.amount);
+      map.set(day, addAmounts(map.get(day) ?? 0, e.amount));
     }
     return map;
   }, [expenses]);
@@ -74,7 +109,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
       const method = e.paymentMethod || 'Unspecified';
       const prev = totals.get(method);
       totals.set(method, {
-        amount: (prev?.amount ?? 0) + e.amount,
+        amount: addAmounts(prev?.amount ?? 0, e.amount),
         count: (prev?.count ?? 0) + 1,
       });
     }
@@ -129,25 +164,51 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
             </div>
           </div>
           {expenses.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                downloadExpensesCsv({
-                  expenses,
-                  spaceType: activeSpace,
-                  spaceLabel:
-                    activeSpace === SpaceType.FAMILY
-                      ? family?.name || 'Family'
-                      : profile?.name || 'Personal',
-                  month,
-                  year,
-                })
-              }
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-divider bg-card-bg px-3 text-xs font-bold text-text-primary transition-colors hover:bg-surface-variant whitespace-nowrap"
-            >
-              <Download size={14} />
-              <span>Export CSV</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  printMonthlyStatement({
+                    spaceLabel:
+                      activeSpace === SpaceType.FAMILY
+                        ? family?.name || 'Family'
+                        : profile?.name || 'Personal',
+                    monthLabel,
+                    budget: effectiveBudget,
+                    totalSpent,
+                    totalIncome,
+                    remaining,
+                    expenses,
+                    splits,
+                  })
+                }
+                aria-label="Print or save PDF statement"
+                title="Print / Save PDF statement"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-divider bg-card-bg px-3 text-xs font-bold text-text-primary transition-colors hover:bg-surface-variant whitespace-nowrap"
+              >
+                <Printer size={14} />
+                <span className="hidden sm:inline">PDF Statement</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadExpensesCsv({
+                    expenses,
+                    spaceType: activeSpace,
+                    spaceLabel:
+                      activeSpace === SpaceType.FAMILY
+                        ? family?.name || 'Family'
+                        : profile?.name || 'Personal',
+                    month,
+                    year,
+                  })
+                }
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-divider bg-card-bg px-3 text-xs font-bold text-text-primary transition-colors hover:bg-surface-variant whitespace-nowrap"
+              >
+                <Download size={14} />
+                <span className="hidden sm:inline">Export CSV</span>
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -200,28 +261,80 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
           </div>
         ) : (
           <>
+            {/* Monthly Wrapped / Insights Snapshot */}
+            <MonthlyWrappedCard
+              expenses={expenses}
+              budget={effectiveBudget}
+              totalIncome={totalIncome}
+              month={month}
+              year={year}
+              monthLabel={monthLabel}
+              spaceLabel={
+                activeSpace === SpaceType.FAMILY
+                  ? family?.name || 'Family'
+                  : profile?.name || 'Personal'
+              }
+            />
+
+            {/* No-Spend / Under-Budget Streak */}
+            <StreakCard
+              expenses={expenses}
+              budget={effectiveBudget}
+              month={month}
+              year={year}
+            />
+
+            {/* Interactive Calendar Spending Heatmap */}
+            <CalendarHeatmapCard
+              expenses={expenses}
+              budget={effectiveBudget}
+              month={month}
+              year={year}
+              onAddOnDate={(dateStr) => onAddExpenseOnDate?.(dateStr)}
+            />
+
             {/* Month-over-Month Comparison */}
             <MonthComparisonCard />
 
             {/* Multi-Month Cashflow Trend (6M / 12M) */}
-            <MultiMonthTrendCard />
+            <Suspense fallback={<ChartSkeleton height="h-56" />}>
+              <MultiMonthTrendCard />
+            </Suspense>
 
             {/* Interactive charts grid */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <CategoryDonutChart data={byCategory} totalSpent={totalSpent} />
-              <SpendingTrendCharts
-                byDay={byDay}
-                lastDay={lastDay}
-                budget={currentBudget}
-                monthLabel={monthLabel}
-              />
-            </div>
+            <Suspense
+              fallback={
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <ChartSkeleton />
+                  <ChartSkeleton />
+                </div>
+              }
+            >
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <CategoryDonutChart data={byCategory} totalSpent={totalSpent} />
+                <SpendingTrendCharts
+                  byDay={byDay}
+                  lastDay={lastDay}
+                  budget={currentBudget}
+                  monthLabel={monthLabel}
+                />
+              </div>
+            </Suspense>
 
             {/* Additional interactive charts grid */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <WeekdaySpendingChart expenses={expenses} />
-              <CategoryRadialChart data={byCategory} totalSpent={totalSpent} />
-            </div>
+            <Suspense
+              fallback={
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <ChartSkeleton />
+                  <ChartSkeleton />
+                </div>
+              }
+            >
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <WeekdaySpendingChart expenses={expenses} />
+                <CategoryRadialChart data={byCategory} totalSpent={totalSpent} />
+              </div>
+            </Suspense>
 
             {/* Category Budgets & Alerts */}
             <CategoryBudgetsCard />

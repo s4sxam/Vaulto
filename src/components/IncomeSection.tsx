@@ -15,7 +15,7 @@ import {
 import { useVaulto } from '../context/VaultoContext';
 import { Income, IncomeSource } from '../types/models';
 import { formatFirestoreActionError, parseDateInputMs } from '../utils/firestoreSanitizers';
-import { formatDate, formatRupees } from '../utils/formatters';
+import { formatDate, formatRupees, sanitizeNumericInput } from '../utils/formatters';
 
 interface IncomeTemplate {
   id: string;
@@ -529,12 +529,17 @@ export const IncomeSection: React.FC = () => {
                   Amount (₹)
                 </span>
                 <input
-                  type="number"
-                  min="1"
-                  max="100000000"
-                  step="any"
+                  type="text"
+                  inputMode="decimal"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onChange={(e) =>
+                    setAmount(
+                      sanitizeNumericInput(e.target.value, {
+                        allowDecimal: true,
+                        maxDigits: 9,
+                      })
+                    )
+                  }
                   placeholder="45000"
                   className="glass-input h-11 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-deep-green"
                 />

@@ -9,12 +9,15 @@ interface SpaceMonthControlsProps {
   showSpace?: boolean;
 }
 
+const BUTTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
 export const SpaceMonthControls: React.FC<SpaceMonthControlsProps> = ({
   showMonth = true,
   showSpace = true,
 }) => {
   const { activeSpace, setSpace, month, year, setMonth } = useVaulto();
   const isCurrent = isCurrentRealMonth(month, year);
+  const isFamily = activeSpace === SpaceType.FAMILY;
 
   const shiftMonth = (delta: number) => {
     const next = new Date(year, month - 1 + delta, 1);
@@ -31,19 +34,33 @@ export const SpaceMonthControls: React.FC<SpaceMonthControlsProps> = ({
         >
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg transition-all duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)] ${
-              activeSpace === SpaceType.FAMILY
-                ? 'translate-x-full bg-family-blue shadow-[0_3px_10px_rgba(58,134,255,0.3)]'
-                : 'translate-x-0 bg-personal-purple shadow-[0_3px_10px_rgba(139,47,201,0.3)]'
-            }`}
-          />
+            className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] overflow-hidden rounded-lg will-change-transform transition-transform duration-[360ms]"
+            style={{
+              transitionTimingFunction: BUTTER_EASE,
+              transform: isFamily ? 'translate3d(100%, 0, 0)' : 'translate3d(0, 0, 0)',
+              backfaceVisibility: 'hidden',
+            }}
+          >
+            <span
+              className={`absolute inset-0 rounded-lg bg-personal-purple shadow-[0_3px_10px_rgba(139,47,201,0.3)] transition-opacity duration-[360ms] ${
+                isFamily ? 'opacity-0' : 'opacity-100'
+              }`}
+              style={{ transitionTimingFunction: BUTTER_EASE }}
+            />
+            <span
+              className={`absolute inset-0 rounded-lg bg-family-blue shadow-[0_3px_10px_rgba(58,134,255,0.3)] transition-opacity duration-[360ms] ${
+                isFamily ? 'opacity-100' : 'opacity-0'
+              }`}
+              style={{ transitionTimingFunction: BUTTER_EASE }}
+            />
+          </span>
           <button
             type="button"
             role="tab"
-            aria-selected={activeSpace === SpaceType.PERSONAL}
+            aria-selected={!isFamily}
             onClick={() => setSpace(SpaceType.PERSONAL)}
-            className={`relative z-10 inline-flex h-7 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-colors duration-200 active:scale-[0.96] whitespace-nowrap ${
-              activeSpace === SpaceType.PERSONAL
+            className={`relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-[color,transform] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.95] whitespace-nowrap ${
+              !isFamily
                 ? 'text-white'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
@@ -54,10 +71,10 @@ export const SpaceMonthControls: React.FC<SpaceMonthControlsProps> = ({
           <button
             type="button"
             role="tab"
-            aria-selected={activeSpace === SpaceType.FAMILY}
+            aria-selected={isFamily}
             onClick={() => setSpace(SpaceType.FAMILY)}
-            className={`relative z-10 inline-flex h-7 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-colors duration-200 active:scale-[0.96] whitespace-nowrap ${
-              activeSpace === SpaceType.FAMILY
+            className={`relative z-10 inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-[color,transform] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.95] whitespace-nowrap ${
+              isFamily
                 ? 'text-white'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
@@ -74,9 +91,12 @@ export const SpaceMonthControls: React.FC<SpaceMonthControlsProps> = ({
             type="button"
             onClick={() => shiftMonth(-1)}
             aria-label="Previous month"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-variant hover:text-text-primary"
+            className="group flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-text-secondary transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-surface-variant hover:text-text-primary active:scale-[0.90]"
           >
-            <ChevronLeft size={14} />
+            <ChevronLeft
+              size={14}
+              className="transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-x-0.5"
+            />
           </button>
           <span className="min-w-[92px] px-1.5 text-center text-xs font-bold text-text-primary whitespace-nowrap">
             {formatMonthYear(month, year)}
@@ -86,9 +106,12 @@ export const SpaceMonthControls: React.FC<SpaceMonthControlsProps> = ({
             onClick={() => shiftMonth(1)}
             disabled={isCurrent}
             aria-label="Next month"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-variant hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
+            className="group flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-text-secondary transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-surface-variant hover:text-text-primary active:scale-[0.90] disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
           >
-            <ChevronRight size={14} />
+            <ChevronRight
+              size={14}
+              className="transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-0.5"
+            />
           </button>
         </div>
       )}

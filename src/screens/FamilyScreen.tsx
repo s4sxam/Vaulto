@@ -22,6 +22,7 @@ import { AvatarBadge } from '../components/AvatarBadge';
 import { BudgetCard } from '../components/BudgetCard';
 import { ExpenseRow } from '../components/ExpenseRow';
 import { FamilyMemberSpendCard } from '../components/FamilyMemberSpendCard';
+import { FamilySettleUpCard } from '../components/FamilySettleUpCard';
 import { VaultoLogo } from '../components/VaultoLogo';
 import { useVaulto } from '../context/VaultoContext';
 import { Expense, SpaceType } from '../types/models';
@@ -81,10 +82,13 @@ export const FamilyScreen: React.FC<FamilyScreenProps> = ({
     type: 'remove' | 'switch';
   } | null>(null);
 
+  const [monthSlideDir, setMonthSlideDir] = useState<'prev' | 'next' | null>(null);
+
   const isCurrentMonth = isCurrentRealMonth(month, year);
   const monthLabel = formatMonthYear(month, year);
 
   const shiftMonth = (delta: number) => {
+    setMonthSlideDir(delta < 0 ? 'prev' : 'next');
     const next = new Date(year, month - 1 + delta, 1);
     setMonth(next.getMonth() + 1, next.getFullYear());
     setSelectedMemberUid(null);
@@ -280,7 +284,16 @@ export const FamilyScreen: React.FC<FamilyScreenProps> = ({
             </button>
           </section>
         ) : (
-          <>
+          <div
+            key={`${year}-${month}`}
+            className={`flex flex-col gap-4 ${
+              monthSlideDir === 'next'
+                ? 'animate-slide-next'
+                : monthSlideDir === 'prev'
+                ? 'animate-slide-prev'
+                : ''
+            }`}
+          >
             {/* Family Hero Budget Card */}
             <div className="animate-rise-in">
               <BudgetCard
@@ -450,6 +463,17 @@ export const FamilyScreen: React.FC<FamilyScreenProps> = ({
                 subtitle="Tap a member to filter their family expenses below"
                 selectedMemberUid={selectedMemberUid}
                 onSelectMember={setSelectedMemberUid}
+              />
+            </div>
+
+            {/* Family Settle-Up ("Who Owes Whom") */}
+            <div className="animate-rise-in stagger-2">
+              <FamilySettleUpCard
+                family={family}
+                expenses={familyExpenses}
+                memberPublicProfiles={memberPublicProfiles}
+                currentUid={profile?.uid}
+                monthLabel={monthLabel}
               />
             </div>
 
@@ -782,7 +806,7 @@ export const FamilyScreen: React.FC<FamilyScreenProps> = ({
                 </div>
               )}
             </section>
-          </>
+          </div>
         )}
       </main>
     </div>

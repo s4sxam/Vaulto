@@ -6,16 +6,26 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  FileText,
   Loader2,
   Pencil,
+  PiggyBank,
+  Plane,
   Plus,
+  Repeat,
   ShoppingBag,
   Trash2,
   Wallet,
   X,
 } from 'lucide-react';
+import { AnimatedSegmentedTabs } from '../components/AnimatedSegmentedTabs';
 import { CategoryIconBox } from '../components/CategoryIcon';
+import { LiquidButton } from '../components/LiquidButton';
+import { ReceiptVaultPanel } from '../components/ReceiptVaultPanel';
 import { SpaceMonthControls } from '../components/SpaceMonthControls';
+import { SubscriptionsPanel } from '../components/SubscriptionsPanel';
+import { TripsPanel } from '../components/TripsPanel';
+import { VaultsPanel } from '../components/VaultsPanel';
 import { useVaulto } from '../context/VaultoContext';
 import {
   FuturePlan,
@@ -25,13 +35,13 @@ import {
 } from '../types/models';
 import { sumAmounts } from '../domain/money';
 import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
-import { formatRupees } from '../utils/formatters';
+import { formatRupees, sanitizeNumericInput } from '../utils/formatters';
 import {
   getReminderMonthlyEquivalent,
   getReminderStatus,
 } from '../utils/reminderStatus';
 
-type PlannerTab = 'reminders' | 'plans';
+type PlannerTab = 'reminders' | 'vaults' | 'plans' | 'trips' | 'receipts';
 type PlanFilter = 'active' | 'high' | 'purchased' | 'all';
 
 const REMINDER_TEMPLATES = [
@@ -53,9 +63,14 @@ export const PlannerScreen: React.FC = () => {
   const {
     reminders,
     plans,
+    vaults,
+    trips,
+    receipts,
     categories,
     remaining,
     currentBudget,
+    pendingPlannerTab,
+    setPendingPlannerTab,
     addReminder,
     updateReminder,
     toggleReminderPaid,
@@ -69,14 +84,25 @@ export const PlannerScreen: React.FC = () => {
   } = useVaulto();
 
   const [tab, setTab] = useState<PlannerTab>('reminders');
+  const [billView, setBillView] = useState<'all' | 'subscriptions'>('all');
   const [showAddReminder, setShowAddReminder] = useState(false);
+  const [showAddVault, setShowAddVault] = useState(false);
   const [showAddPlan, setShowAddPlan] = useState(false);
+  const [showAddTrip, setShowAddTrip] = useState(false);
+  const [showAddReceipt, setShowAddReceipt] = useState(false);
   const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [planFilter, setPlanFilter] = useState<PlanFilter>('active');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  React.useEffect(() => {
+    if (pendingPlannerTab) {
+      setTab(pendingPlannerTab);
+      setPendingPlannerTab(null);
+    }
+  }, [pendingPlannerTab, setPendingPlannerTab]);
 
   // Add Reminder form
   const [rTitle, setRTitle] = useState('');
@@ -287,74 +313,140 @@ export const PlannerScreen: React.FC = () => {
         <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div>
             <h1 className="text-lg font-extrabold tracking-tight text-text-primary leading-tight">
-              Reminders &amp; Plans
+              Plans &amp; Vaults
             </h1>
             <p className="text-xs font-medium text-text-secondary">
-              Track due bills and plan future purchases
+              Track bills, goal buckets, and future purchases
             </p>
           </div>
-          <button
-            type="button"
+          <LiquidButton
+            variant="primary"
             onClick={() => {
               if (tab === 'reminders') {
                 if (showAddReminder) resetReminderForm();
                 else setShowAddReminder(true);
+              } else if (tab === 'vaults') {
+                setShowAddVault((prev) => !prev);
+              } else if (tab === 'trips') {
+                setShowAddTrip((prev) => !prev);
+              } else if (tab === 'receipts') {
+                setShowAddReceipt((prev) => !prev);
               } else {
                 if (showAddPlan) resetPlanForm();
                 else setShowAddPlan(true);
               }
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#141527] px-3.5 text-xs font-bold text-white transition-all hover:bg-saffron active:scale-[0.97] whitespace-nowrap dark:bg-saffron dark:hover:bg-saffron-light"
+            className="h-9 rounded-xl px-3.5 text-xs"
           >
-            {(tab === 'reminders' ? showAddReminder : showAddPlan) ? (
+            {(tab === 'reminders'
+              ? showAddReminder
+              : tab === 'vaults'
+              ? showAddVault
+              : tab === 'trips'
+              ? showAddTrip
+              : tab === 'receipts'
+              ? showAddReceipt
+              : showAddPlan) ? (
               <>
                 <X size={14} />
                 <span>Close</span>
               </>
             ) : (
               <>
-                <Plus size={14} />
-                <span>{tab === 'reminders' ? 'New Reminder' : 'New Plan'}</span>
+                <Plus size={14} className="transition-transform duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-90" />
+                <span>
+                  {tab === 'reminders'
+                    ? 'New Reminder'
+                    : tab === 'vaults'
+                    ? 'New Vault'
+                    : tab === 'trips'
+                    ? 'New Trip'
+                    : tab === 'receipts'
+                    ? 'Add Receipt'
+                    : 'New Plan'}
+                </span>
               </>
             )}
-          </button>
+          </LiquidButton>
         </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-5 sm:px-6">
         <SpaceMonthControls showMonth={false} showSpace />
 
-        {/* Segmented Tab Switcher */}
-        <div className="glass-panel flex items-center gap-1 rounded-2xl p-1.5">
-          <button
-            type="button"
-            onClick={() => setTab('reminders')}
-            className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-bold transition-all duration-200 whitespace-nowrap ${
-              tab === 'reminders'
-                ? 'bg-[#141527] text-white shadow-[0_6px_16px_rgba(20,21,39,0.2)] dark:bg-saffron'
-                : 'text-text-secondary hover:bg-surface-variant hover:text-text-primary'
-            }`}
-          >
-            <Bell size={16} strokeWidth={2.2} />
-            <span>Reminders ({reminders.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('plans')}
-            className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-bold transition-all duration-200 whitespace-nowrap ${
-              tab === 'plans'
-                ? 'bg-[#141527] text-white shadow-[0_6px_16px_rgba(20,21,39,0.2)] dark:bg-saffron'
-                : 'text-text-secondary hover:bg-surface-variant hover:text-text-primary'
-            }`}
-          >
-            <ShoppingBag size={16} strokeWidth={2.2} />
-            <span>Future Buy ({planSummary.activeCount})</span>
-          </button>
+        {/* Gliding Segmented Tab Switcher (scroll-safe on 390px mobile) */}
+        <div className="no-scrollbar overflow-x-auto pb-0.5">
+          <AnimatedSegmentedTabs
+            ariaLabel="Planner sections"
+            activeId={tab}
+            onChange={setTab}
+            className="min-w-[490px] sm:min-w-0"
+            items={[
+              {
+                id: 'reminders',
+                label: `Bills (${reminders.length})`,
+                icon: <Bell size={14} strokeWidth={2.2} />,
+              },
+              {
+                id: 'vaults',
+                label: `Vaults (${vaults.length})`,
+                icon: <PiggyBank size={14} strokeWidth={2.2} />,
+              },
+              {
+                id: 'plans',
+                label: `Plans (${planSummary.activeCount})`,
+                icon: <ShoppingBag size={14} strokeWidth={2.2} />,
+              },
+              {
+                id: 'trips',
+                label: `Trips (${trips.length})`,
+                icon: <Plane size={14} strokeWidth={2.2} />,
+              },
+              {
+                id: 'receipts',
+                label: `Bills Vault (${receipts.length})`,
+                icon: <FileText size={14} strokeWidth={2.2} />,
+              },
+            ]}
+          />
         </div>
 
         {/* ═══════════════ TAB 1: BILL REMINDERS ═══════════════ */}
         {tab === 'reminders' && (
           <div className="flex flex-col gap-4 animate-rise-in">
+            <div className="flex items-center justify-between gap-2">
+              <div className="glass-panel inline-flex items-center gap-1 rounded-2xl p-1">
+                <button
+                  type="button"
+                  onClick={() => setBillView('all')}
+                  className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                    billView === 'all'
+                      ? 'bg-saffron text-white shadow-sm'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  <Bell size={13} strokeWidth={2.2} />
+                  All Bills
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillView('subscriptions')}
+                  className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                    billView === 'subscriptions'
+                      ? 'bg-saffron text-white shadow-sm'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  <Repeat size={13} strokeWidth={2.2} />
+                  Subscriptions
+                </button>
+              </div>
+            </div>
+
+            {billView === 'subscriptions' ? (
+              <SubscriptionsPanel />
+            ) : (
+              <>
             {/* Summary glass strip */}
             <div className="grid grid-cols-3 gap-3">
               <div className="glass-panel rounded-2xl p-4">
@@ -442,13 +534,18 @@ export const PlannerScreen: React.FC = () => {
                       Amount (₹)
                     </span>
                     <input
-                      type="number"
+                      type="text"
+                      inputMode="decimal"
                       required
-                      min="1"
-                      max="10000000"
-                      step="any"
                       value={rAmount}
-                      onChange={(e) => setRAmount(e.target.value)}
+                      onChange={(e) =>
+                        setRAmount(
+                          sanitizeNumericInput(e.target.value, {
+                            allowDecimal: true,
+                            maxDigits: 8,
+                          })
+                        )
+                      }
                       placeholder="1500"
                       className="glass-input h-11 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-saffron"
                     />
@@ -461,12 +558,18 @@ export const PlannerScreen: React.FC = () => {
                       Due Day
                     </span>
                     <input
-                      type="number"
+                      type="text"
+                      inputMode="numeric"
                       required
-                      min="1"
-                      max="31"
                       value={rDueDay}
-                      onChange={(e) => setRDueDay(e.target.value)}
+                      onChange={(e) =>
+                        setRDueDay(
+                          sanitizeNumericInput(e.target.value, {
+                            maxDigits: 2,
+                          })
+                        )
+                      }
+                      placeholder="1–31"
                       className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-saffron"
                     />
                   </label>
@@ -711,10 +814,21 @@ export const PlannerScreen: React.FC = () => {
                 })}
               </div>
             )}
+              </>
+            )}
           </div>
         )}
 
-        {/* ═══════════════ TAB 2: FUTURE BUY PLANS ═══════════════ */}
+        {/* ═══════════════ TAB 2: SAVINGS VAULTS & GOAL BUCKETS ═══════════════ */}
+        {tab === 'vaults' && (
+          <VaultsPanel
+            showForm={showAddVault}
+            onCloseForm={() => setShowAddVault(false)}
+            onOpenForm={() => setShowAddVault(true)}
+          />
+        )}
+
+        {/* ═══════════════ TAB 3: FUTURE BUY PLANS ═══════════════ */}
         {tab === 'plans' && (
           <div className="flex flex-col gap-4 animate-rise-in">
             {/* Summary glass panel */}
@@ -816,13 +930,18 @@ export const PlannerScreen: React.FC = () => {
                       Target Price (₹)
                     </span>
                     <input
-                      type="number"
+                      type="text"
+                      inputMode="decimal"
                       required
-                      min="1"
-                      max="100000000"
-                      step="any"
                       value={pTarget}
-                      onChange={(e) => setPTarget(e.target.value)}
+                      onChange={(e) =>
+                        setPTarget(
+                          sanitizeNumericInput(e.target.value, {
+                            allowDecimal: true,
+                            maxDigits: 9,
+                          })
+                        )
+                      }
                       placeholder="50000"
                       className="glass-input h-11 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-saffron"
                     />
@@ -835,11 +954,18 @@ export const PlannerScreen: React.FC = () => {
                       Already Saved (₹)
                     </span>
                     <input
-                      type="number"
-                      min="0"
-                      max="100000000"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0"
                       value={pSaved}
-                      onChange={(e) => setPSaved(e.target.value)}
+                      onChange={(e) =>
+                        setPSaved(
+                          sanitizeNumericInput(e.target.value, {
+                            allowDecimal: true,
+                            maxDigits: 9,
+                          })
+                        )
+                      }
                       className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-saffron"
                     />
                   </label>
@@ -848,11 +974,17 @@ export const PlannerScreen: React.FC = () => {
                       Monthly Save (₹)
                     </span>
                     <input
-                      type="number"
-                      min="0"
-                      max="10000000"
+                      type="text"
+                      inputMode="decimal"
                       value={pMonthly}
-                      onChange={(e) => setPMonthly(e.target.value)}
+                      onChange={(e) =>
+                        setPMonthly(
+                          sanitizeNumericInput(e.target.value, {
+                            allowDecimal: true,
+                            maxDigits: 8,
+                          })
+                        )
+                      }
                       placeholder="5000"
                       className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-saffron"
                     />
@@ -1155,6 +1287,19 @@ export const PlannerScreen: React.FC = () => {
               </div>
             )}
           </div>
+        )}
+
+        {/* ═══════════════ TAB 4: TRIPS & EVENTS ═══════════════ */}
+        {tab === 'trips' && (
+          <TripsPanel showForm={showAddTrip} onSetShowForm={setShowAddTrip} />
+        )}
+
+        {/* ═══════════════ TAB 5: RECEIPT & WARRANTY VAULT ═══════════════ */}
+        {tab === 'receipts' && (
+          <ReceiptVaultPanel
+            showForm={showAddReceipt}
+            onSetShowForm={setShowAddReceipt}
+          />
         )}
       </main>
     </div>

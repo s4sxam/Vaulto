@@ -6,8 +6,10 @@ import {
   Lock,
   Pencil,
   Plus,
+  Sparkles,
   Split,
   Trash2,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { CategoryChip } from '../components/CategoryChip';
@@ -15,10 +17,21 @@ import {
   CategoryIcon,
   CUSTOM_CATEGORY_ICONS,
 } from '../components/CategoryIcon';
+import { LiquidButton } from '../components/LiquidButton';
+import { QuickTemplatesBar } from '../components/QuickTemplatesBar';
+import { SmoothAccordion } from '../components/SmoothAccordion';
 import { useVaulto } from '../context/VaultoContext';
+import { guessCategoryFromMerchant } from '../domain/csvImport';
 import { formatCalendarDate } from '../domain/dates';
+import {
+  computePersonSplits,
+  SplitAllocationMode,
+  SplitDraftParticipant,
+} from '../domain/expenseSplit';
+import { learnMerchantRule, matchMerchantRule, readMerchantRules } from '../domain/merchantRules';
 import { formatMoneyExact, sumAmounts, toMinorUnits } from '../domain/money';
-import { Category, Expense, PaymentMethod, SpaceType } from '../types/models';
+import { parseQuickEntry } from '../domain/quickEntry';
+import { Category, Expense, ExpenseTemplate, PaymentMethod, SpaceType } from '../types/models';
 import { MAX_EXPENSE_AMOUNT, PAYMENT_METHODS } from '../utils/constants';
 import { formatFirestoreActionError, parseDateInputMs } from '../utils/firestoreSanitizers';
 import { formatRupees } from '../utils/formatters';
@@ -27,6 +40,9 @@ interface AddExpenseScreenProps {
   onBack: () => void;
   initialAmount?: string;
   initialNote?: string;
+  initialCategoryId?: string;
+  initialPaymentMethod?: PaymentMethod;
+  initialDateStr?: string;
   editingExpense?: Expense | null;
 }
 
@@ -45,24 +61,38 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   onBack,
   initialAmount = '',
   initialNote = '',
+  initialCategoryId,
+  initialPaymentMethod,
+  initialDateStr,
   editingExpense = null,
 }) => {
   const {
+    profile,
+    family,
+    memberPublicProfiles,
     categories,
+    templates,
     remaining,
     activeSpace,
     month,
     year,
     addExpense,
+    addSplit,
     addSplitExpensesBatch,
     updateExpense,
     addCustomCategory,
+    addTemplate,
+    deleteTemplate,
+    showToast,
   } = useVaulto();
 
   const isEditing = Boolean(editingExpense);
 
   const defaultDateStr = () => {
     if (editingExpense) return toDateInputValue(editingExpense.date);
+    if (initialDateStr && /^\d{4}-\d{2}-\d{2}$/.test(initialDateStr)) {
+      return initialDateStr;
+    }
     const now = new Date();
     if (now.getMonth() + 1 === month && now.getFullYear() === year) {
       return toDateInputValue(now.getTime());
@@ -77,8 +107,10 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   const [dateStr, setDateStr] = useState(defaultDateStr);
   const [selCat, setSelCat] = useState<Category | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
-    editingExpense?.paymentMethod ?? 'UPI'
+    editingExpense?.paymentMethod ?? initialPaymentMethod ?? 'UPI'
   );
+  const [showSaveTemplate, setShowSaveTemplate] = useState(false);
+  const [templateLabel, setTemplateLabel] = useState('');
   const [showNew, setShowNew] = useState(false);
   const [newName, setNewName] = useState('');
   const [newIconKey, setNewIconKey] = useState('icon:tag');
@@ -91,15 +123,122 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   ]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [quickInput, setQuickInput] = useState('');
+  const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
+  const [showQuickBar, setShowQuickBar] = useState(false);
+
+  // Split with People state
+  const [splitPeopleMode, setSplitPeopleMode] = useState(false);
+  const [splitAllocMode, setSplitAllocMode] = useState<SplitAllocationMode>('EQUAL');
+  const [logOnlyMyShare, setLogOnlyMyShare] = useState(false);
+  const [peopleList, setPeopleList] = useState<SplitDraftParticipant[]>(() => [
+    { id: 'self', name: profile?.name || 'You', value: '', isSelf: true },
+    { id: 'p2', name: '', value: '' },
+  ]);
+
+  const suggestedFamilyNames = family
+    ? family.members
+        .filter((mUid) => mUid !== profile?.uid)
+        .map(
+          (mUid) =>
+            memberPublicProfiles[mUid]?.name ||
+            family.memberProfiles?.[mUid]?.name ||
+            ''
+        )
+        .filter(Boolean)
+    : [];
+
+  const peopleSplitResult = computePersonSplits(
+    Number(amount) || 0,
+    peopleList,
+    splitAllocMode
+  );
 
   useEffect(() => {
-    if (!editingExpense || selCat) return;
+    if (selCat) return;
+    if (editingExpense) {
+      const match =
+        categories.find((c) => c.id === editingExpense.categoryId) ??
+        categories.find((c) => c.name === editingExpense.categoryName) ??
+        null;
+      if (match) setSelCat(match);
+      return;
+    }
+    if (initialCategoryId) {
+      const match = categories.find((c) => c.id === initialCategoryId) ?? null;
+      if (match) setSelCat(match);
+    }
+  }, [editingExpense, initialCategoryId, categories, selCat]);
+
+  const applyTemplate = (tpl: ExpenseTemplate) => {
+    setAmount(String(tpl.amount));
+    setNote(tpl.note);
+    setPaymentMethod(tpl.paymentMethod);
     const match =
-      categories.find((c) => c.id === editingExpense.categoryId) ??
-      categories.find((c) => c.name === editingExpense.categoryName) ??
+      categories.find((c) => c.id === tpl.categoryId) ??
+      categories.find((c) => c.name === tpl.categoryName) ??
       null;
     if (match) setSelCat(match);
-  }, [editingExpense, categories, selCat]);
+    setSplitMode(false);
+    setError('');
+  };
+
+  const applyQuickParse = () => {
+    const parsed = parseQuickEntry(quickInput);
+    if (!parsed) {
+      setQuickFeedback('Could not find an amount. Try "Coffee 180 UPI" or paste a bank debit SMS.');
+      return;
+    }
+    setAmount(String(parsed.amount));
+    if (parsed.note) setNote(parsed.note);
+    if (parsed.paymentMethod) setPaymentMethod(parsed.paymentMethod);
+    if (parsed.dateStr) setDateStr(parsed.dateStr);
+
+    const hintText = `${parsed.note} ${quickInput}`;
+    const learned = matchMerchantRule(hintText, readMerchantRules());
+    const guessedName = learned?.categoryName ?? guessCategoryFromMerchant(hintText, categories);
+    const matchedCat = categories.find(
+      (c) => c.name.toLowerCase() === guessedName.toLowerCase()
+    );
+    if (matchedCat) setSelCat(matchedCat);
+    if (!parsed.paymentMethod && learned?.paymentMethod) {
+      setPaymentMethod(learned.paymentMethod);
+    }
+
+    setError('');
+    setQuickFeedback(
+      `Filled ${formatRupees(parsed.amount)}${parsed.note ? ` · ${parsed.note}` : ''}${matchedCat ? ` · ${matchedCat.name}` : ''}`
+    );
+    setQuickInput('');
+    setShowQuickBar(false);
+  };
+
+  const handleSaveAsTemplate = async () => {
+    const amt = Number(amount);
+    if (!selCat || !(amt > 0)) {
+      setError('Pick a category and amount before saving as a template');
+      return;
+    }
+    const label = (templateLabel.trim() || note.trim() || selCat.name).slice(0, 32);
+    setSaving(true);
+    try {
+      await addTemplate({
+        label,
+        categoryId: selCat.id,
+        categoryName: selCat.name,
+        categoryEmoji: selCat.emoji,
+        amount: amt,
+        note: note.trim(),
+        paymentMethod,
+      });
+      setTemplateLabel('');
+      setShowSaveTemplate(false);
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not save template.'), 'warning');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleAddCategory = async () => {
     if (!newName.trim() || saving) return;
@@ -179,6 +318,54 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       setError('Please select a category');
       return;
     }
+
+    if (!editingExpense && splitPeopleMode) {
+      if (!peopleSplitResult.valid) {
+        setError(peopleSplitResult.error || 'Check your split shares before saving');
+        return;
+      }
+      const amountToLog = logOnlyMyShare ? peopleSplitResult.myShare : amt;
+      if (!(amountToLog > 0)) {
+        setError('Your share must be greater than ₹0 to log');
+        return;
+      }
+      setSaving(true);
+      try {
+        const others = peopleSplitResult.splits.filter((s) => !s.isSelf);
+        const splitTitle = (note.trim() || selCat.name).slice(0, 50);
+        const noteTag = note.trim()
+          ? `${note.trim()} [Split w/ ${others.length}]`
+          : `Split w/ ${others.map((o) => o.name).join(', ')}`;
+        await addExpense(
+          selCat,
+          amountToLog,
+          noteTag.slice(0, 100),
+          spentAt,
+          paymentMethod
+        );
+        await addSplit({
+          title: splitTitle,
+          totalAmount: amt,
+          paidBy: profile?.name || 'You',
+          participants: peopleSplitResult.splits.map((s) => ({
+            name: s.name,
+            share: s.share,
+            settled: s.isSelf,
+          })),
+        });
+        if (note.trim()) {
+          learnMerchantRule(note.trim(), selCat.name, paymentMethod);
+        }
+        onBack();
+      } catch (err) {
+        setError(
+          formatFirestoreActionError(err, 'Could not save split expense. Please try again.')
+        );
+        setSaving(false);
+      }
+      return;
+    }
+
     setSaving(true);
     try {
       if (editingExpense) {
@@ -192,6 +379,9 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         );
       } else {
         await addExpense(selCat, amt, note.trim(), spentAt, paymentMethod);
+      }
+      if (note.trim()) {
+        learnMerchantRule(note.trim(), selCat.name, paymentMethod);
       }
       onBack();
     } catch (err) {
@@ -281,6 +471,74 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
               {formatRupees(remaining)}
             </span>
           </div>
+
+          {!isEditing && templates.length > 0 && (
+            <QuickTemplatesBar
+              templates={templates}
+              onUseTemplate={applyTemplate}
+              onDeleteTemplate={(id) =>
+                void deleteTemplate(id).catch((err) =>
+                  showToast(formatFirestoreActionError(err, 'Could not remove template.'), 'warning')
+                )
+              }
+            />
+          )}
+
+          {!isEditing && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQuickBar((p) => !p);
+                    setQuickFeedback(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                    showQuickBar
+                      ? 'bg-saffron-container text-saffron-dark dark:text-saffron-light'
+                      : 'glass-panel text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  <Sparkles size={13} className="text-saffron" />
+                  <span>Paste SMS or Quick Line</span>
+                </button>
+                {quickFeedback && !showQuickBar && (
+                  <span className="truncate text-[11px] font-semibold text-deep-green">
+                    {quickFeedback}
+                  </span>
+                )}
+              </div>
+
+              <SmoothAccordion open={showQuickBar}>
+                <div className="glass-panel flex flex-col gap-2 rounded-2xl p-3">
+                  <textarea
+                    rows={2}
+                    value={quickInput}
+                    onChange={(e) => {
+                      setQuickInput(e.target.value);
+                      if (quickFeedback) setQuickFeedback(null);
+                    }}
+                    placeholder='e.g. "Coffee 180 UPI" or paste "Rs.450 debited to SWIGGY via UPI"'
+                    className="glass-input w-full resize-none rounded-xl px-3 py-2 text-xs text-text-primary outline-none focus:border-saffron"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[10px] font-medium text-text-secondary">
+                      {quickFeedback || 'Parsed locally on this device — nothing sent externally.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={applyQuickParse}
+                      disabled={!quickInput.trim()}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-saffron px-3 text-xs font-bold text-white hover:bg-saffron-dark disabled:opacity-45"
+                    >
+                      <Check size={12} />
+                      <span>Auto-fill</span>
+                    </button>
+                  </div>
+                </div>
+              </SmoothAccordion>
+            </div>
+          )}
 
           {/* Amount + quick INR presets */}
           <div className="flex flex-col gap-2.5">
@@ -426,23 +684,203 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                 Category
               </span>
               {!isEditing && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSplitMode((prev) => !prev);
-                    setError('');
-                  }}
-                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-colors ${
-                    splitMode
-                      ? 'bg-saffron text-white'
-                      : 'bg-surface-variant text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  <Split size={12} />
-                  <span>{splitMode ? 'Single Category' : 'Split Categories'}</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitPeopleMode((prev) => !prev);
+                      setSplitMode(false);
+                      setError('');
+                    }}
+                    className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                      splitPeopleMode
+                        ? 'bg-family-blue text-white'
+                        : 'bg-surface-variant text-text-secondary hover:text-text-primary'
+                    }`}
+                  >
+                    <Users size={12} />
+                    <span>{splitPeopleMode ? 'Splitting' : 'Split w/ People'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitMode((prev) => !prev);
+                      setSplitPeopleMode(false);
+                      setError('');
+                    }}
+                    className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                      splitMode
+                        ? 'bg-saffron text-white'
+                        : 'bg-surface-variant text-text-secondary hover:text-text-primary'
+                    }`}
+                  >
+                    <Split size={12} />
+                    <span>{splitMode ? 'Single' : 'Split Cats'}</span>
+                  </button>
+                </div>
               )}
             </div>
+
+            {!isEditing && (
+              <SmoothAccordion open={splitPeopleMode}>
+                <div className="glass-panel mb-2 flex flex-col gap-3 rounded-2xl p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-text-primary">
+                      Split with People
+                    </span>
+                    <div className="flex items-center gap-1 rounded-lg bg-surface-variant p-0.5">
+                      {(
+                        [
+                          ['EQUAL', 'Equal'],
+                          ['EXACT', '₹ Exact'],
+                          ['PERCENT', '% Pct'],
+                        ] as const
+                      ).map(([modeKey, label]) => (
+                        <button
+                          key={modeKey}
+                          type="button"
+                          onClick={() => setSplitAllocMode(modeKey)}
+                          className={`h-6 cursor-pointer rounded-md px-2 text-[11px] font-bold transition-colors ${
+                            splitAllocMode === modeKey
+                              ? 'bg-[#141527] text-white dark:bg-saffron'
+                              : 'text-text-secondary hover:text-text-primary'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {suggestedFamilyNames.length > 0 && (
+                    <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+                      <span className="shrink-0 text-[10px] font-semibold text-text-secondary">
+                        Family:
+                      </span>
+                      {suggestedFamilyNames.map((fname) => (
+                        <button
+                          key={fname}
+                          type="button"
+                          onClick={() =>
+                            setPeopleList((prev) => {
+                              const emptyIdx = prev.findIndex((p) => !p.name.trim());
+                              if (emptyIdx >= 0) {
+                                return prev.map((p, idx) =>
+                                  idx === emptyIdx ? { ...p, name: fname } : p
+                                );
+                              }
+                              if (prev.some((p) => p.name.toLowerCase() === fname.toLowerCase())) {
+                                return prev;
+                              }
+                              return [...prev, { id: `p_${Date.now()}_${fname}`, name: fname, value: '' }];
+                            })
+                          }
+                          className="glass-panel-subtle shrink-0 cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold text-family-blue hover:bg-family-blue/12"
+                        >
+                          + {fname}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-2">
+                    {peopleList.map((person, idx) => {
+                      const computedShare =
+                        peopleSplitResult.splits.find((s) => s.id === person.id)?.share ?? 0;
+                      return (
+                        <div key={person.id} className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            maxLength={28}
+                            value={person.name}
+                            onChange={(e) =>
+                              setPeopleList((prev) =>
+                                prev.map((p) =>
+                                  p.id === person.id ? { ...p, name: e.target.value } : p
+                                )
+                              )
+                            }
+                            placeholder={person.isSelf ? 'You' : `Person ${idx + 1}`}
+                            className="glass-input h-9 min-w-0 flex-1 rounded-xl px-3 text-xs font-semibold text-text-primary outline-none focus:border-family-blue"
+                          />
+                          {splitAllocMode === 'EQUAL' ? (
+                            <span className="min-w-[66px] text-right text-xs font-bold tabular-nums text-text-secondary">
+                              {formatRupees(computedShare)}
+                            </span>
+                          ) : (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={person.value}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (v === '' || AMOUNT_REGEX.test(v)) {
+                                  setPeopleList((prev) =>
+                                    prev.map((p) =>
+                                      p.id === person.id ? { ...p, value: v } : p
+                                    )
+                                  );
+                                }
+                              }}
+                              placeholder={splitAllocMode === 'PERCENT' ? '%' : '₹'}
+                              className="glass-input h-9 w-20 shrink-0 rounded-xl px-2.5 text-right text-xs font-bold tabular-nums text-text-primary outline-none focus:border-family-blue"
+                            />
+                          )}
+                          {!person.isSelf && peopleList.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPeopleList((prev) => prev.filter((p) => p.id !== person.id))
+                              }
+                              aria-label="Remove person"
+                              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-text-secondary hover:bg-danger-bg hover:text-danger"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <button
+                      type="button"
+                      disabled={peopleList.length >= 8}
+                      onClick={() =>
+                        setPeopleList((prev) => [
+                          ...prev,
+                          { id: `p_${Date.now()}`, name: '', value: '' },
+                        ])
+                      }
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-surface-variant px-2.5 font-semibold text-text-primary hover:bg-divider disabled:opacity-40"
+                    >
+                      <Plus size={12} />
+                      <span>Add Person</span>
+                    </button>
+                    <span
+                      className={`text-[11px] font-bold tabular-nums ${
+                        peopleSplitResult.valid ? 'text-deep-green' : 'text-saffron-dark dark:text-saffron-light'
+                      }`}
+                    >
+                      {peopleSplitResult.valid
+                        ? `Your share: ${formatRupees(peopleSplitResult.myShare)}`
+                        : peopleSplitResult.error}
+                    </span>
+                  </div>
+
+                  <label className="flex cursor-pointer items-center gap-2 border-t border-divider/60 pt-2 text-[11px] font-medium text-text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={logOnlyMyShare}
+                      onChange={(e) => setLogOnlyMyShare(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[#3A86FF]"
+                    />
+                    <span>Log only my share in budget (still records full split in Split History)</span>
+                  </label>
+                </div>
+              </SmoothAccordion>
+            )}
 
             {!isEditing && splitMode ? (
               <div className="glass-panel flex flex-col gap-2.5 rounded-2xl p-3.5">
@@ -626,12 +1064,13 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
             </p>
           )}
 
-          <button
+          <LiquidButton
             type="submit"
+            variant="primary"
             disabled={saving}
-            className="mt-1 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[#161729] text-sm font-bold text-white shadow-sm transition-colors hover:bg-saffron focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron disabled:opacity-60 dark:bg-saffron dark:hover:bg-saffron-light"
+            className="mt-1 h-13 w-full rounded-2xl text-sm"
           >
-            <Check className="h-4.5 w-4.5" />
+            <Check className="h-4.5 w-4.5 transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-110" />
             <span>
               {saving
                 ? 'Saving...'
@@ -639,7 +1078,47 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                   ? 'Update Expense'
                   : 'Save Expense'}
             </span>
-          </button>
+          </LiquidButton>
+
+          {!isEditing && !splitMode && (
+            <div className="flex flex-col gap-2">
+              {showSaveTemplate ? (
+                <div className="glass-panel flex items-center gap-2 rounded-2xl p-2.5">
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={templateLabel}
+                    onChange={(e) => setTemplateLabel(e.target.value)}
+                    placeholder="Template name (e.g. Morning Coffee)"
+                    className="glass-input h-9 min-w-0 flex-1 rounded-xl px-3 text-xs text-text-primary outline-none focus:border-saffron"
+                  />
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveAsTemplate()}
+                    className="h-9 shrink-0 rounded-xl bg-saffron px-3 text-xs font-bold text-white hover:bg-saffron-dark disabled:opacity-50"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveTemplate(false)}
+                    className="h-9 shrink-0 rounded-xl bg-surface-variant px-2.5 text-xs font-semibold text-text-secondary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowSaveTemplate(true)}
+                  className="glass-panel-subtle h-10 w-full rounded-2xl text-xs font-semibold text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary"
+                >
+                  Save as Quick Template
+                </button>
+              )}
+            </div>
+          )}
         </form>
       </main>
     </div>

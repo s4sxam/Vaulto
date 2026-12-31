@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Check, Pencil, X } from 'lucide-react';
 import { SpaceType } from '../types/models';
 import { formatRupees } from '../utils/formatters';
+import { AnimatedNumber } from './AnimatedNumber';
 import { AvatarBadge } from './AvatarBadge';
 import { BudgetRing } from './BudgetRing';
 
@@ -31,6 +32,8 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, sx: 50, sy: 50, active: false });
+  const cardRef = useRef<HTMLElement | null>(null);
 
   const over = remaining < 0;
   const rawRatio = budget > 0 ? spent / budget : 0;
@@ -42,9 +45,28 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
     ? 'bg-gradient-to-br from-[#161E3A] via-[#1D4ED8] to-[#3A86FF]'
     : 'bg-gradient-to-br from-[#1E142E] via-[#6B21A8] to-[#9C27B0]';
 
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType !== 'mouse' || editing) return;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || !cardRef.current) return;
+    const rect = cardRef.current.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / Math.max(rect.width, 1);
+    const py = (e.clientY - rect.top) / Math.max(rect.height, 1);
+    const ry = (px - 0.5) * 7;
+    const rx = (0.5 - py) * 5.5;
+    setTilt({ rx, ry, sx: px * 100, sy: py * 100, active: true });
+  };
+
+  const resetTilt = () => {
+    setTilt((prev) => ({ ...prev, rx: 0, ry: 0, active: false }));
+  };
+
   const openEditor = () => {
     setDraft(budget > 0 ? String(Math.round(budget)) : '');
     setEditing(true);
+    resetTilt();
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -64,13 +86,33 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
 
   return (
     <section
-      className={`relative overflow-hidden rounded-[26px] p-6 text-white shadow-[0_18px_40px_rgba(26,26,46,0.16)] ring-1 ring-white/10 transition-colors duration-300 ${gradientClass}`}
+      ref={cardRef}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={resetTilt}
+      className={`relative overflow-hidden rounded-[26px] p-6 text-white shadow-[0_18px_40px_rgba(26,26,46,0.16)] ring-1 ring-white/10 will-change-transform transition-[transform,colors] ${
+        tilt.active
+          ? 'duration-[90ms] ease-out'
+          : 'duration-[480ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+      } ${gradientClass}`}
+      style={{
+        transform: `perspective(1000px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+      }}
       aria-label={`${title} budget summary`}
     >
       {/* Subtle architectural grid & ambient sheen */}
       <div
         aria-hidden="true"
         className="bg-card-grid pointer-events-none absolute inset-0 opacity-75"
+      />
+      {/* Interactive liquid specular light sheen */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${
+          tilt.active ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{
+          background: `radial-gradient(420px circle at ${tilt.sx}% ${tilt.sy}%, rgba(255,255,255,0.22), transparent 52%)`,
+        }}
       />
       <div
         aria-hidden="true"
@@ -115,7 +157,7 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
               type="button"
               onClick={openEditor}
               title="Edit monthly budget limit"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white/14 px-3 py-1.5 text-xs font-semibold tabular-nums text-white ring-1 ring-white/20 whitespace-nowrap backdrop-blur-xs transition-colors hover:bg-white/24"
+              className="tactile-press inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-white/14 px-3 py-1.5 text-xs font-semibold tabular-nums text-white ring-1 ring-white/20 whitespace-nowrap backdrop-blur-xs hover:bg-white/24 focus-visible:outline-2 focus-visible:outline-white"
             >
               <span className={budget > 0 ? 'privacy-amt' : ''}>
                 {budget > 0 ? `Limit ${formatRupees(budget)}` : 'Set Limit'}
@@ -132,7 +174,7 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
         {editing && (
           <form
             onSubmit={handleSave}
-            className="mt-4 flex items-center gap-2 rounded-2xl bg-black/25 p-2 ring-1 ring-white/20 backdrop-blur-sm"
+            className="animate-modal-in mt-4 flex items-center gap-2 rounded-2xl bg-black/25 p-2 ring-1 ring-white/20 backdrop-blur-sm"
           >
             <span className="pl-2 text-sm font-bold text-white/80">₹</span>
             <input
@@ -157,7 +199,7 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
               type="submit"
               disabled={saving || !Number(draft)}
               aria-label="Save budget"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#141527] transition-opacity hover:opacity-90 disabled:opacity-40"
+              className="tactile-press flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-white text-[#141527] hover:opacity-90 disabled:opacity-40"
             >
               <Check size={15} strokeWidth={2.6} />
             </button>
@@ -165,7 +207,7 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
               type="button"
               onClick={() => setEditing(false)}
               aria-label="Cancel"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25"
+              className="tactile-press flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25"
             >
               <X size={15} />
             </button>
@@ -175,7 +217,8 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
         <div className="mt-6 flex items-center justify-between gap-4">
           <div className="min-w-0">
             <p className="privacy-amt text-3xl font-extrabold tracking-tight tabular-nums leading-tight text-white sm:text-[40px]">
-              {over ? `Over by ${formatRupees(-remaining)}` : formatRupees(remaining)}
+              {over ? 'Over by ' : ''}
+              <AnimatedNumber value={over ? -remaining : remaining} />
             </p>
             <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-white/80">
               <span>
@@ -214,18 +257,22 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
                 aria-valuemax={100}
               >
                 <div
-                  className="h-full rounded-full bg-white transition-all duration-500 ease-out"
+                  className={`h-full rounded-full bg-white transition-[width] duration-[680ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    over ? 'bar-fill-over' : progress >= 0.85 ? 'bar-fill-glow' : ''
+                  }`}
                   style={{ width: `${progress * 100}%` }}
                 />
               </div>
               <div className="mt-2.5 flex items-center justify-between text-xs font-semibold tabular-nums text-white/88">
-                <span className="privacy-amt">Spent {formatRupees(spent)}</span>
+                <span className="privacy-amt">
+                  Spent <AnimatedNumber value={spent} />
+                </span>
                 <span>{Math.round(rawRatio * 100)}% used</span>
               </div>
             </>
           ) : (
             <p className="privacy-amt text-xs font-semibold tabular-nums text-white/88">
-              Total spent {formatRupees(spent)}
+              Total spent <AnimatedNumber value={spent} />
             </p>
           )}
         </div>

@@ -78,9 +78,28 @@
 }
 
 ::view-transition-new(root) {
-  animation: vt-fade-in 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: vt-fade-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
   mix-blend-mode: normal;
   z-index: 9999;
+}
+
+.theme-switch-vt {
+  view-transition-name: vaulto-theme-switch;
+}
+
+::view-transition-group(vaulto-theme-switch) {
+  animation-duration: 0ms;
+  z-index: 10000;
+}
+
+::view-transition-old(vaulto-theme-switch) {
+  opacity: 0;
+  animation: none;
+}
+
+::view-transition-new(vaulto-theme-switch) {
+  opacity: 1;
+  animation: none;
 }
 
 /* ── Ambient Frosted Glass Backdrop ──────────────────────────────────────── */
@@ -211,18 +230,31 @@
   box-shadow: 0 0 0 3px rgba(255, 140, 58, 0.22);
 }
 
-/* Tactile hover lift (compositor-only) */
+/* Tactile hover lift & subtle spring press (compositor-only) */
 .card-lift {
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .card-lift:hover {
-  transform: translateY(-2px);
+  transform: translate3d(0, -2px, 0);
 }
 
 .card-lift:active {
-  transform: translateY(0px) scale(0.992);
+  transform: translate3d(0, 0, 0) scale(0.99);
+}
+
+/* Tactile icon/chip press utility */
+.tactile-press {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.tactile-press:active {
+  transform: scale(0.94);
 }
 
 /* Subtle architectural grid texture for hero fintech cards */
@@ -246,44 +278,44 @@
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translate3d(0, 10px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes rise-in {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.985);
+    transform: translate3d(0, 14px, 0) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translate(-50%, -14px) scale(0.96);
+    transform: translate3d(-50%, -14px, 0) scale(0.96);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate3d(-50%, 0, 0) scale(1);
   }
 }
 
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(16px) scale(0.97);
+    transform: translate3d(0, 14px, 0) scale(0.975);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -306,19 +338,19 @@
 }
 
 .animate-page-in {
-  animation: page-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: page-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-rise-in {
-  animation: rise-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: rise-in 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-toast-in {
-  animation: toast-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: toast-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-modal-in {
-  animation: modal-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modal-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-float-orb {
@@ -331,10 +363,10 @@
 
 @keyframes scroll-bob {
   0%, 100% {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translateY(5px);
+    transform: translate3d(0, 5px, 0);
   }
 }
 
@@ -371,20 +403,136 @@
 }
 
 .animate-pulse-ring {
-  animation: pulse-ring 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: pulse-ring 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .reveal-base {
   opacity: 0;
-  transform: translate3d(0, 26px, 0) scale(0.985);
-  transition: opacity 620ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 620ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translate3d(0, 24px, 0) scale(0.985);
+  transition: opacity 600ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform, opacity;
 }
 
 .reveal-base.is-visible {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
+}
+
+/* ── Directional Month Slide Transitions ─────────────────────────────────── */
+@keyframes slide-from-right {
+  from {
+    opacity: 0;
+    transform: translate3d(22px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes slide-from-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-22px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-slide-next {
+  animation: slide-from-right 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-prev {
+  animation: slide-from-left 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── Goal Sparkle Burst ──────────────────────────────────────────────────── */
+@keyframes sparkle-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.3);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(calc(var(--spark-tx) * 0.45), calc(var(--spark-ty) * 0.45), 0) scale(1.2);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--spark-tx), var(--spark-ty), 0) scale(0.2);
+  }
+}
+
+.sparkle-dot {
+  animation: sparkle-pop 760ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+/* ── Zero-Jump Grid Accordion ────────────────────────────────────────────── */
+.accordion-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 300ms step-end;
+}
+
+.accordion-grid.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0ms step-start;
+}
+
+.accordion-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* ── Bar Fill Glow / Over-Budget Pulse ───────────────────────────────────── */
+@keyframes bar-over-pulse {
+  0%, 100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.18);
+  }
+}
+
+.bar-fill-glow {
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.45);
+}
+
+.bar-fill-over {
+  animation: bar-over-pulse 2.2s ease-in-out infinite;
+}
+
+/* ── Dock Magnetic Spring ────────────────────────────────────────────────── */
+.dock-icon-spring {
+  transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform;
+}
+
+/* ── Invalid PIN Shake ───────────────────────────────────────────────────── */
+@keyframes vaulto-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-8px, 0, 0); }
+  40% { transform: translate3d(8px, 0, 0); }
+  60% { transform: translate3d(-5px, 0, 0); }
+  80% { transform: translate3d(5px, 0, 0); }
+}
+
+.animate-shake {
+  animation: vaulto-shake 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
 .stagger-1 { animation-delay: 40ms; transition-delay: 60ms; }
@@ -402,7 +550,12 @@
   .animate-gentle-pulse,
   .animate-scroll-bob,
   .animate-float-stage,
-  .animate-pulse-ring {
+  .animate-pulse-ring,
+  .animate-slide-next,
+  .animate-slide-prev,
+  .sparkle-dot,
+  .bar-fill-over,
+  .animate-shake {
     animation: none;
   }
   .reveal-base {
@@ -410,11 +563,22 @@
     transform: none;
     transition: none;
   }
-  .card-lift {
+  .card-lift,
+  .tactile-press,
+  .accordion-grid,
+  .dock-icon-spring {
     transition: none;
   }
-  .card-lift:hover {
+  .card-lift:hover,
+  .card-lift:active,
+  .tactile-press:active {
     transform: none;
+  }
+  .theme-switch-vt,
+  .theme-switch-vt *,
+  .liquid-sheen,
+  .privacy-amt {
+    transition: none !important;
   }
 }
 
@@ -481,7 +645,8 @@ input[type="range"].vaulto-slider::-moz-range-thumb {
 
 /* Privacy Mode — blurs sensitive monetary amounts */
 .privacy-amt {
-  transition: filter 180ms ease, opacity 180ms ease;
+  transition: filter 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .privacy-mode .privacy-amt {

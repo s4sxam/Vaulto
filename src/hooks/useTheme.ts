@@ -32,34 +32,35 @@ export function useTheme() {
 
   const toggleDarkMode = useCallback(() => {
     const prefersReduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-      const doc = document as Document & {
-        startViewTransition?: (callback: () => void) => {
-          ready: Promise<void>;
-        };
+    const doc = document as Document & {
+      startViewTransition?: (callback: () => void) => {
+        ready: Promise<void>;
       };
+    };
 
-      if (prefersReduced || typeof doc.startViewTransition !== 'function') {
-        setDarkMode((prev) => !prev);
-        return;
-      }
+    if (prefersReduced || typeof doc.startViewTransition !== 'function') {
+      setDarkMode((prev) => !prev);
+      return;
+    }
 
-      // Pure GPU-composited opacity crossfade on flattened root textures (60-120fps)
-      // avoids re-rasterizing backdrop-filter glass surfaces every frame.
+    // Pure GPU-composited opacity crossfade on flattened root textures (60-120fps)
+    // avoids re-rasterizing backdrop-filter glass surfaces every frame, while
+    // `.theme-switch-vt` keeps the switch orb live and un-ghosted on top.
+    try {
+      const next = !document.documentElement.classList.contains('dark');
       doc.startViewTransition(() => {
         flushSync(() => {
-          setDarkMode((prev) => {
-            const next = !prev;
-            document.documentElement.classList.toggle('dark', next);
-            return next;
-          });
+          document.documentElement.classList.toggle('dark', next);
+          setDarkMode(next);
         });
       });
-    },
-    []
-  );
+    } catch {
+      setDarkMode((prev) => !prev);
+    }
+  }, []);
 
   return { darkMode, toggleDarkMode, setDarkMode };
 }

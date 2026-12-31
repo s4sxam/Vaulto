@@ -13,7 +13,7 @@ import {
 } from 'recharts';
 import { useVaulto } from '../../context/VaultoContext';
 import { calculateFdRd, calculateSipOrLumpSum } from '../../domain/calculators';
-import { formatRupees } from '../../utils/formatters';
+import { formatRupees, sanitizeNumericInput } from '../../utils/formatters';
 
 const TOOLTIP_STYLE = {
   backgroundColor: 'rgba(20, 21, 39, 0.94)',
@@ -89,11 +89,13 @@ export const SipCalculator: React.FC = () => {
             {mode === 'sip' ? 'Monthly Investment (₹)' : 'One-Time Amount (₹)'}
           </span>
           <input
-            type="number"
-            min="0"
-            max="100000000"
+            type="text"
+            inputMode="numeric"
+            placeholder="0"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) =>
+              setAmount(sanitizeNumericInput(e.target.value, { maxDigits: 9 }))
+            }
             className="glass-input h-11 rounded-xl px-3.5 text-base font-extrabold tabular-nums text-text-primary outline-none focus:border-deep-green"
           />
         </label>
@@ -103,12 +105,18 @@ export const SipCalculator: React.FC = () => {
             Expected Return (% p.a.)
           </span>
           <input
-            type="number"
-            min="0"
-            max="40"
-            step="0.5"
+            type="text"
+            inputMode="decimal"
+            placeholder="0"
             value={rate}
-            onChange={(e) => setRate(e.target.value)}
+            onChange={(e) =>
+              setRate(
+                sanitizeNumericInput(e.target.value, {
+                  allowDecimal: true,
+                  maxDigits: 2,
+                })
+              )
+            }
             className="glass-input h-11 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none focus:border-deep-green"
           />
         </label>
@@ -302,10 +310,13 @@ export const EmergencyGoalCalculator: React.FC = () => {
               Monthly Spend (₹)
             </span>
             <input
-              type="number"
-              min="0"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={monthlyExp}
-              onChange={(e) => setMonthlyExp(e.target.value)}
+              onChange={(e) =>
+                setMonthlyExp(sanitizeNumericInput(e.target.value, { maxDigits: 8 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -314,10 +325,13 @@ export const EmergencyGoalCalculator: React.FC = () => {
               Saved Now (₹)
             </span>
             <input
-              type="number"
-              min="0"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={currentSaved}
-              onChange={(e) => setCurrentSaved(e.target.value)}
+              onChange={(e) =>
+                setCurrentSaved(sanitizeNumericInput(e.target.value, { maxDigits: 9 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -384,10 +398,13 @@ export const EmergencyGoalCalculator: React.FC = () => {
           <label className="flex flex-col gap-1">
             <span className="text-xs font-semibold text-text-secondary">Goal (₹)</span>
             <input
-              type="number"
-              min="0"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={goalAmount}
-              onChange={(e) => setGoalAmount(e.target.value)}
+              onChange={(e) =>
+                setGoalAmount(sanitizeNumericInput(e.target.value, { maxDigits: 9 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -396,10 +413,13 @@ export const EmergencyGoalCalculator: React.FC = () => {
               Already Saved (₹)
             </span>
             <input
-              type="number"
-              min="0"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={goalSaved}
-              onChange={(e) => setGoalSaved(e.target.value)}
+              onChange={(e) =>
+                setGoalSaved(sanitizeNumericInput(e.target.value, { maxDigits: 9 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -408,11 +428,13 @@ export const EmergencyGoalCalculator: React.FC = () => {
               Months to Goal
             </span>
             <input
-              type="number"
-              min="1"
-              max="360"
+              type="text"
+              inputMode="numeric"
+              placeholder="1"
               value={goalMonths}
-              onChange={(e) => setGoalMonths(e.target.value)}
+              onChange={(e) =>
+                setGoalMonths(sanitizeNumericInput(e.target.value, { maxDigits: 3 }))
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -421,12 +443,18 @@ export const EmergencyGoalCalculator: React.FC = () => {
               Est. Return (% p.a.)
             </span>
             <input
-              type="number"
-              min="0"
-              max="30"
-              step="0.5"
+              type="text"
+              inputMode="decimal"
+              placeholder="0"
               value={goalReturn}
-              onChange={(e) => setGoalReturn(e.target.value)}
+              onChange={(e) =>
+                setGoalReturn(
+                  sanitizeNumericInput(e.target.value, {
+                    allowDecimal: true,
+                    maxDigits: 2,
+                  })
+                )
+              }
               className="glass-input h-10 rounded-xl px-3 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -518,10 +546,13 @@ export const FdRdCalculator: React.FC = () => {
               {kind === 'fd' ? 'Deposit Amount (₹)' : 'Monthly Deposit (₹)'}
             </span>
             <input
-              type="number"
-              min="0"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) =>
+                setAmount(sanitizeNumericInput(e.target.value, { maxDigits: 9 }))
+              }
               className="glass-input h-11 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -530,12 +561,18 @@ export const FdRdCalculator: React.FC = () => {
               Interest Rate (% p.a.)
             </span>
             <input
-              type="number"
-              min="0"
-              max="25"
-              step="0.05"
+              type="text"
+              inputMode="decimal"
+              placeholder="0"
               value={rate}
-              onChange={(e) => setRate(e.target.value)}
+              onChange={(e) =>
+                setRate(
+                  sanitizeNumericInput(e.target.value, {
+                    allowDecimal: true,
+                    maxDigits: 2,
+                  })
+                )
+              }
               className="glass-input h-11 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>
@@ -544,11 +581,13 @@ export const FdRdCalculator: React.FC = () => {
               Tenure (Months)
             </span>
             <input
-              type="number"
-              min="1"
-              max="240"
+              type="text"
+              inputMode="numeric"
+              placeholder="1"
               value={tenureMonths}
-              onChange={(e) => setTenureMonths(e.target.value)}
+              onChange={(e) =>
+                setTenureMonths(sanitizeNumericInput(e.target.value, { maxDigits: 3 }))
+              }
               className="glass-input h-11 rounded-xl px-3.5 text-sm font-bold tabular-nums text-text-primary outline-none"
             />
           </label>

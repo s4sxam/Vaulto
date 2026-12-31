@@ -9,6 +9,8 @@ interface TactileSwitchProps {
   uncheckedIcon?: React.ReactNode;
 }
 
+const BUTTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
 const ACCENT_STYLES: Record<
   NonNullable<TactileSwitchProps['accent']>,
   { trackOn: string; iconOn: string }
@@ -52,26 +54,57 @@ export const TactileSwitch: React.FC<TactileSwitchProps> = ({
       aria-checked={checked}
       aria-label={ariaLabel}
       onClick={onToggle}
-      className="group relative inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron"
+      className="group relative inline-flex min-h-[40px] shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron"
     >
-      <span
-        className={`relative flex h-[30px] w-[54px] items-center rounded-full p-[3px] transition-all duration-300 ease-out ${
-          checked
-            ? styles.trackOn
-            : 'bg-divider/90 shadow-[inset_0_1.5px_4px_rgba(20,21,39,0.16)] dark:bg-white/14 dark:shadow-[inset_0_1.5px_4px_rgba(0,0,0,0.5)]'
-        }`}
-      >
+      <span className="relative flex h-[30px] w-[54px] items-center overflow-hidden rounded-full p-[3px] bg-divider/90 shadow-[inset_0_1.5px_4px_rgba(20,21,39,0.16)] dark:bg-white/14 dark:shadow-[inset_0_1.5px_4px_rgba(0,0,0,0.5)]">
+        {/* Opacity-crossfading accent track (zero box-shadow/gradient snap) */}
         <span
           aria-hidden="true"
-          className={`flex h-6 w-6 items-center justify-center rounded-full bg-white shadow-[0_2px_6px_rgba(20,21,39,0.22),inset_0_1px_1px_rgba(255,255,255,0.9)] transition-all duration-400 ease-[cubic-bezier(0.34,1.38,0.64,1)] group-active:w-7 ${
-            checked
-              ? `translate-x-6 group-active:translate-x-5 ${styles.iconOn}`
-              : 'translate-x-0 text-text-secondary'
-          }`}
+          className={`pointer-events-none absolute inset-0 rounded-full transition-opacity duration-[360ms] ${
+            checked ? 'opacity-100' : 'opacity-0'
+          } ${styles.trackOn}`}
+          style={{ transitionTimingFunction: BUTTER_EASE }}
+        />
+
+        {/* Pure translate3d sliding thumb */}
+        <span
+          aria-hidden="true"
+          className="relative z-10 h-6 w-6 will-change-transform transition-transform duration-[360ms]"
+          style={{
+            transitionTimingFunction: BUTTER_EASE,
+            transform: checked ? 'translate3d(24px, 0, 0)' : 'translate3d(0, 0, 0)',
+            backfaceVisibility: 'hidden',
+          }}
         >
-          {checked
-            ? checkedIcon ?? null
-            : uncheckedIcon ?? null}
+          {/* Separate inner scale wrapper so press squish never fights horizontal slide */}
+          <span
+            className={`relative flex h-full w-full items-center justify-center rounded-full bg-white shadow-[0_2px_6px_rgba(20,21,39,0.22),inset_0_1px_1px_rgba(255,255,255,0.9)] transition-transform duration-150 ease-out group-hover:scale-[1.05] group-active:scale-[0.92] ${
+              checked ? styles.iconOn : 'text-text-secondary'
+            }`}
+          >
+            {checkedIcon !== undefined || uncheckedIcon !== undefined ? (
+              <>
+                <span
+                  className={`absolute inset-0 flex items-center justify-center transition-[transform,opacity] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    checked
+                      ? 'scale-100 rotate-0 opacity-100'
+                      : 'scale-75 -rotate-45 opacity-0'
+                  }`}
+                >
+                  {checkedIcon ?? null}
+                </span>
+                <span
+                  className={`absolute inset-0 flex items-center justify-center transition-[transform,opacity] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    checked
+                      ? 'scale-75 rotate-45 opacity-0'
+                      : 'scale-100 rotate-0 opacity-100'
+                  }`}
+                >
+                  {uncheckedIcon ?? null}
+                </span>
+              </>
+            ) : null}
+          </span>
         </span>
       </span>
     </button>

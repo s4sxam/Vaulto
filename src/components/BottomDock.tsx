@@ -34,21 +34,23 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         onClick={() => onNavigate(route)}
         aria-label={label}
         aria-current={active ? 'page' : undefined}
-        className={`group relative flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5 text-[9.5px] font-semibold tracking-tight transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.93] focus-visible:outline-2 focus-visible:outline-saffron whitespace-nowrap sm:px-2 sm:text-[11px] sm:tracking-normal ${
+        className={`group relative flex h-12 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5 text-[9.5px] font-semibold tracking-tight transition-[background-color,color,transform,box-shadow] duration-[280ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] active:scale-[0.88] focus-visible:outline-2 focus-visible:outline-saffron whitespace-nowrap sm:px-2 sm:text-[11px] sm:tracking-normal ${
           active
-            ? 'bg-white/95 text-text-primary shadow-[0_4px_14px_rgba(20,21,39,0.09)] dark:bg-white/14 dark:shadow-[0_4px_16px_rgba(0,0,0,0.35)]'
+            ? 'bg-white/95 text-text-primary shadow-[0_6px_18px_rgba(255,107,0,0.16),0_2px_6px_rgba(20,21,39,0.08)] dark:bg-white/16 dark:shadow-[0_6px_20px_rgba(255,107,0,0.25)]'
             : 'text-text-secondary hover:bg-white/55 hover:text-text-primary dark:hover:bg-white/8'
         }`}
       >
         <span
-          className={`relative transition-transform duration-300 ease-[cubic-bezier(0.34,1.35,0.64,1)] ${
-            active ? '-translate-y-0.5 scale-105' : 'group-hover:-translate-y-0.5'
+          className={`dock-icon-spring relative ${
+            active
+              ? '-translate-y-1 scale-110'
+              : 'group-hover:-translate-y-0.5 group-hover:scale-105'
           }`}
         >
           <Icon
             size={18}
             strokeWidth={active ? 2.4 : 1.9}
-            className={active ? 'text-saffron' : ''}
+            className={active ? 'text-saffron drop-shadow-[0_2px_6px_rgba(255,107,0,0.4)]' : ''}
             aria-hidden="true"
           />
           {badge !== undefined && badge > 0 && (
@@ -58,10 +60,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           )}
         </span>
         <span className="truncate max-w-full">{label}</span>
+        {/* GPU scale-x active indicator bar (no width reflow) */}
         <span
           aria-hidden="true"
-          className={`absolute bottom-1 h-0.5 rounded-full bg-saffron transition-all duration-300 ${
-            active ? 'w-4 opacity-100' : 'w-0 opacity-0'
+          className={`absolute bottom-1 h-0.5 w-4 origin-center rounded-full bg-saffron transition-[transform,opacity] duration-[360ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+            active ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
           }`}
         />
       </button>
@@ -83,12 +86,16 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           onClick={() => onNavigate('add_expense')}
           aria-label="Add Expense"
           title="Add Expense"
-          className="group mx-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#141527] text-white shadow-[0_8px_20px_rgba(20,21,39,0.28)] ring-1 ring-white/15 transition-all duration-300 ease-[cubic-bezier(0.34,1.35,0.64,1)] hover:scale-[1.06] hover:bg-saffron hover:shadow-[0_10px_24px_rgba(255,107,0,0.38)] active:scale-[0.92] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron dark:bg-saffron dark:hover:bg-saffron-light sm:mx-1.5 sm:h-12 sm:w-12"
+          className="group relative mx-1 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-2xl bg-[#141527] text-white shadow-[0_8px_20px_rgba(20,21,39,0.28)] ring-1 ring-white/15 will-change-transform transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.06] active:scale-[0.92] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron dark:bg-saffron sm:mx-1.5 sm:h-12 sm:w-12"
         >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-[#FF6B00] to-[#FF8C3A] opacity-0 transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100"
+          />
           <Plus
             size={22}
             strokeWidth={2.5}
-            className="transition-transform duration-300 ease-[cubic-bezier(0.34,1.35,0.64,1)] group-hover:rotate-90"
+            className="relative z-10 will-change-transform transition-transform duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-90"
             aria-hidden="true"
           />
         </button>
