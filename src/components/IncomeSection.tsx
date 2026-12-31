@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronUp,
@@ -31,7 +32,36 @@ function loadTemplates(): IncomeTemplate[] {
     const raw = window.localStorage.getItem(TEMPLATES_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as Record<string, unknown>).title === 'string' &&
+          (item as Record<string, unknown>).title !== '' &&
+          typeof (item as Record<string, unknown>).amount === 'number' &&
+          Number.isFinite((item as Record<string, unknown>).amount)
+      )
+      .map((item, idx): IncomeTemplate => {
+        const src: IncomeSource =
+          item.source === 'SALARY' ||
+          item.source === 'FREELANCE' ||
+          item.source === 'BUSINESS' ||
+          item.source === 'REFUND' ||
+          item.source === 'GIFT' ||
+          item.source === 'OTHER'
+            ? item.source
+            : 'OTHER';
+        return {
+          id: typeof item.id === 'string' && item.id ? item.id : `tpl_${idx}`,
+          title: String(item.title).trim().slice(0, 40),
+          amount: Number(item.amount),
+          source: src,
+          note: typeof item.note === 'string' ? item.note.slice(0, 100) : '',
+        };
+      })
+      .filter((t) => t.title.length > 0 && t.amount > 0);
   } catch {
     return [];
   }
@@ -55,7 +85,12 @@ const INCOME_SOURCES: { id: IncomeSource; label: string }[] = [
 ];
 
 function toDateInput(epochMs: number): string {
-  const d = new Date(epochMs);
+  const safeMs = Number.isFinite(epochMs) && epochMs > 0 ? epochMs : Date.now();
+  const d = new Date(safeMs);
+  if (Number.isNaN(d.getTime())) {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
@@ -435,15 +470,17 @@ export const IncomeSection: React.FC = () => {
         </div>
       )}
 
-      {/* Add / Edit Income modal */}
-      {showForm && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-          onClick={() => setShowForm(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label={editingIncome ? 'Edit Income' : 'Log Income'}
-        >
+      {/* Add / Edit Income modal rendered via portal so parent card transforms never clip fixed overlay */}
+      {showForm &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+            onClick={() => setShowForm(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingIncome ? 'Edit Income' : 'Log Income'}
+          >
           <form
             onSubmit={handleSubmit}
             onClick={(e) => e.stopPropagation()}
@@ -568,8 +605,9 @@ export const IncomeSection: React.FC = () => {
                 : 'Save Income'}
             </button>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </section>
   );
 };

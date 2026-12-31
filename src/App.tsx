@@ -7,13 +7,15 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { VaultoProvider, useVaulto } from './context/VaultoContext';
 import { AddExpenseScreen } from './screens/AddExpenseScreen';
 import { AnalyticsScreen } from './screens/AnalyticsScreen';
+import { FamilyScreen } from './screens/FamilyScreen';
 import { FamilySetupScreen } from './screens/FamilySetupScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { PlannerScreen } from './screens/PlannerScreen';
+import { ProfileSetupScreen } from './screens/ProfileSetupScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { ToolsScreen } from './screens/ToolsScreen';
-import { AppRoute, Expense } from './types/models';
+import { AppRoute, Expense, SpaceType } from './types/models';
 import { countActionableReminders } from './utils/reminderStatus';
 
 const VaultoRouter: React.FC = () => {
@@ -23,14 +25,17 @@ const VaultoRouter: React.FC = () => {
     family,
     reminders,
     authLoading,
+    familyLoading,
     familySkipped,
     toast,
     dismissToast,
     signInWithGoogle,
     skipFamily,
+    setSpace,
   } = useVaulto();
 
   const [route, setRoute] = useState<AppRoute>('login');
+  const [expenseReturnRoute, setExpenseReturnRoute] = useState<AppRoute>('home');
   const [draftExpense, setDraftExpense] = useState<{
     amount: string;
     note: string;
@@ -43,30 +48,39 @@ const VaultoRouter: React.FC = () => {
   );
 
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || familyLoading) return;
     if (!firebaseUser || !profile) {
       setRoute('login');
       return;
     }
+    if (!profile.profileCompleted) {
+      setRoute('profile_setup');
+      return;
+    }
     if (family || familySkipped || profile.familyId) {
       setRoute((prev) =>
-        prev === 'login' || prev === 'family_setup' ? 'home' : prev
+        prev === 'login' || prev === 'profile_setup' || prev === 'family_setup'
+          ? 'home'
+          : prev
       );
       return;
     }
-    setRoute((prev) => (prev === 'login' ? 'family_setup' : prev));
-  }, [authLoading, firebaseUser, profile, family, familySkipped]);
+    setRoute((prev) =>
+      prev === 'login' || prev === 'profile_setup' ? 'family_setup' : prev
+    );
+  }, [authLoading, familyLoading, firebaseUser, profile, family, familySkipped]);
 
   const navigate = (target: AppRoute) => {
     if (target === 'add_expense') {
       setDraftExpense({ amount: '', note: '' });
       setEditingExpense(null);
+      setExpenseReturnRoute(route === 'family' ? 'family' : 'home');
     }
     setRoute(target);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  if (authLoading) {
+  if (authLoading || (firebaseUser && familyLoading)) {
     return (
       <div className="bg-glass-mesh flex min-h-screen items-center justify-center">
         <div className="glass-panel flex flex-col items-center gap-3 rounded-3xl px-8 py-6">
@@ -81,6 +95,7 @@ const VaultoRouter: React.FC = () => {
 
   const showDock =
     route === 'home' ||
+    route === 'family' ||
     route === 'planner' ||
     route === 'tools' ||
     route === 'analytics';
@@ -89,6 +104,15 @@ const VaultoRouter: React.FC = () => {
     switch (route) {
       case 'login':
         return <LoginScreen onSignIn={signInWithGoogle} />;
+
+      case 'profile_setup':
+        return (
+          <ProfileSetupScreen
+            onComplete={() =>
+              navigate(family || familySkipped || profile?.familyId ? 'home' : 'family_setup')
+            }
+          />
+        );
 
       case 'family_setup':
         return (
@@ -108,6 +132,7 @@ const VaultoRouter: React.FC = () => {
             onEditExpense={(expense) => {
               setDraftExpense({ amount: '', note: '' });
               setEditingExpense(expense);
+              setExpenseReturnRoute('home');
               setRoute('add_expense');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -115,6 +140,31 @@ const VaultoRouter: React.FC = () => {
             onSettings={() => navigate('settings')}
             onTools={() => navigate('tools')}
             onPlanner={() => navigate('planner')}
+            onFamily={() => navigate('family')}
+          />
+        );
+
+      case 'family':
+        return (
+          <FamilyScreen
+            onAddFamilyExpense={() => {
+              setSpace(SpaceType.FAMILY);
+              setDraftExpense({ amount: '', note: '' });
+              setEditingExpense(null);
+              setExpenseReturnRoute('family');
+              setRoute('add_expense');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onEditExpense={(expense) => {
+              setSpace(SpaceType.FAMILY);
+              setDraftExpense({ amount: '', note: '' });
+              setEditingExpense(expense);
+              setExpenseReturnRoute('family');
+              setRoute('add_expense');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenFamilySetup={() => navigate('family_setup')}
+            onSettings={() => navigate('settings')}
           />
         );
 
@@ -130,7 +180,7 @@ const VaultoRouter: React.FC = () => {
             onBack={() => {
               setDraftExpense({ amount: '', note: '' });
               setEditingExpense(null);
-              navigate('home');
+              navigate(expenseReturnRoute);
             }}
           />
         );

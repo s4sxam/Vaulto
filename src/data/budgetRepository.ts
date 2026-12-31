@@ -5,6 +5,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  DocumentData,
   getDoc,
   getDocs,
   limit,
@@ -14,6 +15,7 @@ import {
   setDoc,
   Timestamp,
   Unsubscribe,
+  UpdateData,
   updateDoc,
   where,
   writeBatch,
@@ -24,8 +26,10 @@ import {
   Category,
   Expense,
   FamilyGroup,
+  FamilyJoinRequest,
   FamilyMemberProfile,
   PaymentMethod,
+  PublicProfile,
   SpaceType,
 } from '../types/models';
 import { DEFAULT_CATEGORIES, MAX_EXPENSE_AMOUNT } from '../utils/constants';
@@ -34,11 +38,14 @@ import {
   clampInt,
   clampStr,
   isValidFirestoreId,
+  isValidUsername,
   MAX_YEAR,
   MIN_YEAR,
   normalizeMemberProfile,
+  normalizeUsernameInput,
   sanitizeEpochMs,
   sanitizeFirestoreId,
+  sanitizePhotoUrl,
 } from '../utils/firestoreSanitizers';
 import { generateId } from '../utils/formatters';
 
@@ -73,8 +80,10 @@ function mapMemberProfiles(
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       const rec = v as Record<string, unknown>;
+      const uname = normalizeUsernameInput(rec.username ?? '');
       out[k] = {
         name: typeof rec.name === 'string' && rec.name ? rec.name : 'Member',
+        ...(isValidUsername(uname) ? { username: uname } : {}),
         emoji:
           typeof rec.emoji === 'string' && rec.emoji
             ? rec.emoji
@@ -86,15 +95,44 @@ function mapMemberProfiles(
 }
 
 function mapFamily(id: string, data: Record<string, unknown>): FamilyGroup {
+  const createdBy = typeof data.createdBy === 'string' ? data.createdBy : '';
+  const members = Array.isArray(data.members)
+    ? data.members.filter((m): m is string => typeof m === 'string')
+    : [];
+  const rawAdmins = Array.isArray(data.admins)
+    ? data.admins.filter((a): a is string => typeof a === 'string')
+    : [];
+  const admins =
+    rawAdmins.length > 0
+      ? rawAdmins
+      : createdBy && members.includes(createdBy)
+      ? [createdBy]
+      : members.length > 0
+      ? [members[0]]
+      : [];
+
   return {
     id: typeof data.id === 'string' ? data.id : id,
     name: typeof data.name === 'string' ? data.name : 'Family',
-    createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
-    members: Array.isArray(data.members)
-      ? data.members.filter((m): m is string => typeof m === 'string')
-      : [],
+    createdBy,
+    admins,
+    members,
     memberProfiles: mapMemberProfiles(data.memberProfiles),
     monthlyBudget: typeof data.monthlyBudget === 'number' ? data.monthlyBudget : 0,
+    createdAt: toEpochMs(data.createdAt),
+  };
+}
+
+function mapJoinRequest(id: string, data: Record<string, unknown>): FamilyJoinRequest {
+  const uname = normalizeUsernameInput(data.username ?? '');
+  return {
+    uid: typeof data.uid === 'string' ? data.uid : id,
+    familyId: typeof data.familyId === 'string' ? data.familyId : '',
+    name: typeof data.name === 'string' && data.name ? data.name : 'User',
+    username: isValidUsername(uname) ? uname : '',
+    emoji: typeof data.emoji === 'string' && data.emoji ? data.emoji : 'avatar:family',
+    photoUrl: sanitizePhotoUrl(data.photoUrl),
+    status: 'PENDING',
     createdAt: toEpochMs(data.createdAt),
   };
 }
@@ -143,8 +181,15 @@ function mapExpense(id: string, data: Record<string, unknown>): Expense {
   };
 }
 
+export type RequestJoinOutcome =
+  | { status: 'requested'; familyName: string; familyId: string }
+  | { status: 'already_requested'; familyName: string; familyId: string }
+  | { status: 'already_member'; family: FamilyGroup }
+  | { status: 'not_found' }
+  | { status: 'full' };
+
 export const budgetRepository = {
-  // ─── FAMILY GROUP ──────────────────────────────────────────────────────────
+  // ─── FAMILY GROUP & RBAC ───────────────────────────────────────────────────
 
   async createFamily(
     creatorUid: string,
@@ -169,12 +214,13 @@ export const budgetRepository = {
       id: familyId,
       name: safeName,
       createdBy: creatorUid,
+      admins: [creatorUid],
       members: [creatorUid],
       memberProfiles,
       monthlyBudget: safeBudget,
       createdAt: serverTimestamp(),
     });
-    batch.update(userRef, { familyId });
+    batch.update(userRef, { familyId, pendingFamilyId: '' });
 
     try {
       await batch.commit();
@@ -182,6 +228,7 @@ export const budgetRepository = {
         id: familyId,
         name: safeName,
         createdBy: creatorUid,
+        admins: [creatorUid],
         members: [creatorUid],
         memberProfiles,
         monthlyBudget: safeBudget,
@@ -192,64 +239,262 @@ export const budgetRepository = {
     }
   },
 
-  async joinFamily(
-    uid: string,
-    familyId: string,
-    memberProfile?: FamilyMemberProfile
-  ): Promise<FamilyGroup | null> {
-    const trimmed = familyId.trim();
-    if (!isValidFirestoreId(trimmed)) return null;
+  async requestJoinFamily(input: {
+    uid: string;
+    familyId: string;
+    name: string;
+    username: string;
+    emoji: string;
+    photoUrl: string;
+  }): Promise<RequestJoinOutcome> {
+    const trimmed = input.familyId.trim();
+    if (!isValidFirestoreId(trimmed)) return { status: 'not_found' };
 
     const familyRef = doc(db, 'families', trimmed);
-    const userRef = doc(db, 'users', uid);
+    const userRef = doc(db, 'users', input.uid);
+    const reqRef = doc(db, 'families', trimmed, 'joinRequests', input.uid);
 
     try {
-      const snap = await getDoc(familyRef);
-      if (!snap.exists()) return null;
+      const famSnap = await getDoc(familyRef);
+      if (!famSnap.exists()) return { status: 'not_found' };
 
-      const family = mapFamily(trimmed, snap.data());
-      const nextProfile = memberProfile ? normalizeMemberProfile(memberProfile) : null;
+      const family = mapFamily(trimmed, famSnap.data());
 
-      if (family.members.includes(uid)) {
-        const batch = writeBatch(db);
-        if (nextProfile) {
-          batch.update(familyRef, { [`memberProfiles.${uid}`]: nextProfile });
-        }
-        batch.update(userRef, { familyId: trimmed });
-        await batch.commit();
-        return {
-          ...family,
-          memberProfiles: nextProfile
-            ? { ...(family.memberProfiles ?? {}), [uid]: nextProfile }
-            : family.memberProfiles,
-        };
+      // If user is already approved/added by admin, re-link directly
+      if (family.members.includes(input.uid)) {
+        await updateDoc(userRef, { familyId: trimmed, pendingFamilyId: '' });
+        return { status: 'already_member', family };
       }
 
       if (family.members.length >= 20) {
-        return null;
+        return { status: 'full' };
+      }
+
+      const existingReq = await getDoc(reqRef).catch(() => null);
+      if (existingReq?.exists()) {
+        await updateDoc(userRef, { pendingFamilyId: trimmed });
+        return { status: 'already_requested', familyName: family.name, familyId: trimmed };
+      }
+
+      const cleanUsername = normalizeUsernameInput(input.username);
+      const batch = writeBatch(db);
+      batch.set(reqRef, {
+        uid: input.uid,
+        familyId: trimmed,
+        name: clampStr(input.name, 100) || 'Member',
+        username: isValidUsername(cleanUsername) ? cleanUsername : '',
+        emoji: clampStr(input.emoji, 16) || 'avatar:family',
+        photoUrl: sanitizePhotoUrl(input.photoUrl),
+        status: 'PENDING',
+        createdAt: serverTimestamp(),
+      });
+      batch.update(userRef, { pendingFamilyId: trimmed });
+      await batch.commit();
+
+      return { status: 'requested', familyName: family.name, familyId: trimmed };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `families/${trimmed}/joinRequests/${input.uid}`);
+    }
+  },
+
+  async checkPendingJoinRequest(
+    familyId: string,
+    uid: string
+  ): Promise<{ exists: boolean; familyName: string }> {
+    const trimmed = familyId.trim();
+    if (!isValidFirestoreId(trimmed) || !isValidFirestoreId(uid)) {
+      return { exists: false, familyName: '' };
+    }
+    try {
+      const [famSnap, reqSnap] = await Promise.all([
+        getDoc(doc(db, 'families', trimmed)),
+        getDoc(doc(db, 'families', trimmed, 'joinRequests', uid)),
+      ]);
+      return {
+        exists: famSnap.exists() && reqSnap.exists(),
+        familyName: famSnap.exists() ? String(famSnap.data()?.name || 'Family') : '',
+      };
+    } catch {
+      return { exists: false, familyName: '' };
+    }
+  },
+
+  async cancelJoinRequest(familyId: string, uid: string): Promise<void> {
+    const trimmed = familyId.trim();
+    if (!isValidFirestoreId(trimmed) || !isValidFirestoreId(uid)) return;
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'families', trimmed, 'joinRequests', uid));
+      batch.update(doc(db, 'users', uid), { pendingFamilyId: '' });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `families/${trimmed}/joinRequests/${uid}`);
+    }
+  },
+
+  subscribeJoinRequests(
+    familyId: string,
+    onData: (requests: FamilyJoinRequest[]) => void,
+    onError?: (err: Error) => void
+  ): Unsubscribe {
+    if (!isValidFirestoreId(familyId)) {
+      onData([]);
+      return () => {};
+    }
+    const path = `families/${familyId}/joinRequests`;
+    const q = query(collection(db, 'families', familyId, 'joinRequests'), limit(30));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapJoinRequest(d.id, d.data()))
+          .sort((a, b) => b.createdAt - a.createdAt);
+        onData(list);
+      },
+      (error) => {
+        forwardSnapshotError(error, OperationType.LIST, path, onError);
+      }
+    );
+  },
+
+  async approveJoinRequest(familyId: string, req: FamilyJoinRequest): Promise<void> {
+    if (!isValidFirestoreId(familyId) || !isValidFirestoreId(req.uid)) return;
+    const famRef = doc(db, 'families', familyId);
+    const reqRef = doc(db, 'families', familyId, 'joinRequests', req.uid);
+    try {
+      const famSnap = await getDoc(famRef);
+      if (!famSnap.exists()) throw new Error('Family group not found.');
+      const fam = mapFamily(familyId, famSnap.data());
+      if (fam.members.length >= 20 && !fam.members.includes(req.uid)) {
+        throw new Error('Family group has reached the 20-member limit.');
       }
 
       const batch = writeBatch(db);
-      if (nextProfile) {
-        batch.update(familyRef, {
-          members: arrayUnion(uid),
-          [`memberProfiles.${uid}`]: nextProfile,
-        });
-      } else {
-        batch.update(familyRef, { members: arrayUnion(uid) });
+      if (!fam.members.includes(req.uid)) {
+        const hasProfileEntry = Boolean(fam.memberProfiles?.[req.uid]);
+        if (hasProfileEntry) {
+          batch.update(famRef, { members: arrayUnion(req.uid) });
+        } else {
+          batch.update(famRef, {
+            members: arrayUnion(req.uid),
+            [`memberProfiles.${req.uid}`]: normalizeMemberProfile({
+              name: req.name,
+              username: req.username,
+              emoji: req.emoji,
+            }),
+          });
+        }
       }
-      batch.update(userRef, { familyId: trimmed });
+      batch.delete(reqRef);
       await batch.commit();
-
-      return {
-        ...family,
-        members: [...family.members, uid],
-        memberProfiles: nextProfile
-          ? { ...(family.memberProfiles ?? {}), [uid]: nextProfile }
-          : family.memberProfiles,
-      };
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `families/${trimmed}`);
+      handleFirestoreError(error, OperationType.UPDATE, `families/${familyId}`);
+    }
+  },
+
+  async rejectJoinRequest(familyId: string, requestUid: string): Promise<void> {
+    if (!isValidFirestoreId(familyId) || !isValidFirestoreId(requestUid)) return;
+    const path = `families/${familyId}/joinRequests/${requestUid}`;
+    try {
+      await deleteDoc(doc(db, 'families', familyId, 'joinRequests', requestUid));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
+
+  async addMemberDirectly(familyId: string, target: PublicProfile): Promise<'added' | 'already_member' | 'full'> {
+    if (!isValidFirestoreId(familyId) || !isValidFirestoreId(target.uid)) {
+      throw new Error('Invalid family or member ID.');
+    }
+    const famRef = doc(db, 'families', familyId);
+    const reqRef = doc(db, 'families', familyId, 'joinRequests', target.uid);
+    try {
+      const famSnap = await getDoc(famRef);
+      if (!famSnap.exists()) throw new Error('Family group not found.');
+      const fam = mapFamily(familyId, famSnap.data());
+      if (fam.members.includes(target.uid)) {
+        return 'already_member';
+      }
+      if (fam.members.length >= 20) {
+        return 'full';
+      }
+      const reqSnap = await getDoc(reqRef).catch(() => null);
+      const hasProfileEntry = Boolean(fam.memberProfiles?.[target.uid]);
+      const batch = writeBatch(db);
+      if (hasProfileEntry) {
+        batch.update(famRef, { members: arrayUnion(target.uid) });
+      } else {
+        batch.update(famRef, {
+          members: arrayUnion(target.uid),
+          [`memberProfiles.${target.uid}`]: normalizeMemberProfile({
+            name: target.name,
+            username: target.username,
+            emoji: target.emoji,
+          }),
+        });
+      }
+      if (reqSnap?.exists()) {
+        batch.delete(reqRef);
+      }
+      await batch.commit();
+      return 'added';
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `families/${familyId}`);
+    }
+  },
+
+  async updateFamilyAdmins(familyId: string, nextAdmins: string[]): Promise<void> {
+    if (!isValidFirestoreId(familyId)) return;
+    const uniqueAdmins = Array.from(
+      new Set(nextAdmins.filter((u) => isValidFirestoreId(u)))
+    ).slice(0, 20);
+    if (uniqueAdmins.length === 0) {
+      throw new Error('A family must keep at least one admin.');
+    }
+    const path = `families/${familyId}`;
+    try {
+      await updateDoc(doc(db, 'families', familyId), { admins: uniqueAdmins });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async removeMember(familyId: string, targetUid: string): Promise<void> {
+    if (!isValidFirestoreId(familyId) || !isValidFirestoreId(targetUid)) return;
+    const famRef = doc(db, 'families', familyId);
+    const path = `families/${familyId}`;
+    try {
+      const snap = await getDoc(famRef);
+      if (!snap.exists()) return;
+      const fam = mapFamily(familyId, snap.data());
+      if (!fam.members.includes(targetUid)) return;
+
+      const nextMembers = fam.members.filter((m) => m !== targetUid);
+      const nextAdmins = fam.admins.filter((a) => a !== targetUid);
+      if (nextMembers.length > 0 && nextAdmins.length === 0) {
+        throw new Error('Switch or assign another member as Admin before removing the last admin.');
+      }
+
+      const rawProfiles = snap.data()?.memberProfiles;
+      const hasProfileEntry =
+        typeof rawProfiles === 'object' &&
+        rawProfiles !== null &&
+        !Array.isArray(rawProfiles) &&
+        targetUid in (rawProfiles as Record<string, unknown>);
+
+      const patch: UpdateData<DocumentData> = {
+        members: nextMembers,
+        admins: nextAdmins,
+      };
+      if (hasProfileEntry) {
+        patch[`memberProfiles.${targetUid}`] = deleteField();
+      }
+      await updateDoc(famRef, patch);
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('last admin')) {
+        throw error;
+      }
+      handleFirestoreError(error, OperationType.UPDATE, path);
     }
   },
 
@@ -291,6 +536,18 @@ export const budgetRepository = {
     try {
       const snap = await getDoc(familyRef);
       const data = snap.exists() ? snap.data() : null;
+      const fam = data ? mapFamily(familyId, data) : null;
+
+      if (fam) {
+        const nextMembers = fam.members.filter((m) => m !== uid);
+        const nextAdmins = fam.admins.filter((a) => a !== uid);
+        if (nextMembers.length > 0 && nextAdmins.length === 0) {
+          throw new Error(
+            'You are the only Admin. Switch or promote another member to Admin before leaving.'
+          );
+        }
+      }
+
       const hasProfileEntry =
         Boolean(data) &&
         typeof data?.memberProfiles === 'object' &&
@@ -299,22 +556,23 @@ export const budgetRepository = {
         uid in (data.memberProfiles as Record<string, unknown>);
 
       const batch = writeBatch(db);
-      if (snap.exists()) {
-        batch.update(
-          familyRef,
-          hasProfileEntry
-            ? {
-                members: arrayRemove(uid),
-                [`memberProfiles.${uid}`]: deleteField(),
-              }
-            : {
-                members: arrayRemove(uid),
-              }
-        );
+      if (snap.exists() && fam) {
+        const nextAdmins = fam.admins.filter((a) => a !== uid);
+        const patch: UpdateData<DocumentData> = {
+          members: arrayRemove(uid),
+          admins: nextAdmins,
+        };
+        if (hasProfileEntry) {
+          patch[`memberProfiles.${uid}`] = deleteField();
+        }
+        batch.update(familyRef, patch);
       }
-      batch.update(doc(db, 'users', uid), { familyId: '' });
+      batch.update(doc(db, 'users', uid), { familyId: '', pendingFamilyId: '' });
       await batch.commit();
     } catch (error) {
+      if (error instanceof Error && error.message.includes('only Admin')) {
+        throw error;
+      }
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
   },
@@ -336,6 +594,37 @@ export const budgetRepository = {
       },
       (error) => {
         forwardSnapshotError(error, OperationType.GET, path, onError);
+      }
+    );
+  },
+
+  subscribeUserFamilies(
+    uid: string,
+    onData: (family: FamilyGroup | null) => void,
+    onError?: (err: Error) => void
+  ): Unsubscribe {
+    if (!isValidFirestoreId(uid)) {
+      onData(null);
+      return () => {};
+    }
+    const path = 'families';
+    const q = query(
+      collection(db, 'families'),
+      where('members', 'array-contains', uid),
+      limit(1)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        if (snap.empty) {
+          onData(null);
+          return;
+        }
+        const first = snap.docs[0];
+        onData(mapFamily(first.id, first.data()));
+      },
+      (error) => {
+        forwardSnapshotError(error, OperationType.LIST, path, onError);
       }
     );
   },
@@ -601,7 +890,6 @@ export const budgetRepository = {
     if (!isValidFirestoreId(ownerOrFamilyId)) return [];
     const safeMonth = clampInt(month, 1, 12, 1);
     const safeYear = clampInt(year, MIN_YEAR, MAX_YEAR, new Date().getFullYear());
-    // Single-field queries avoid composite index failures in Firestore Enterprise Edition
     const q =
       spaceType === SpaceType.PERSONAL
         ? query(collection(db, path), where('userId', '==', ownerOrFamilyId), limit(1000))

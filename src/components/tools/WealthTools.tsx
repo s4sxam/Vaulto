@@ -85,7 +85,13 @@ export const SipCalculator: React.FC = () => {
           </div>
         </div>
 
-        <div className="glass-panel-subtle grid grid-cols-2 gap-1 rounded-xl p-1">
+        <div className="glass-panel-subtle relative grid grid-cols-2 rounded-xl p-1">
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-[#141527] shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)] dark:bg-saffron ${
+              mode === 'lumpsum' ? 'translate-x-full' : 'translate-x-0'
+            }`}
+          />
           {(['sip', 'lumpsum'] as const).map((m) => (
             <button
               key={m}
@@ -94,9 +100,9 @@ export const SipCalculator: React.FC = () => {
                 setMode(m);
                 setAmount(m === 'sip' ? '10000' : '200000');
               }}
-              className={`h-8 rounded-lg text-xs font-bold transition-all ${
+              className={`relative z-10 h-8 rounded-lg text-xs font-bold transition-colors duration-200 active:scale-[0.97] ${
                 mode === m
-                  ? 'bg-[#141527] text-white shadow-xs dark:bg-saffron'
+                  ? 'text-white'
                   : 'text-text-secondary hover:text-text-primary'
               }`}
             >
@@ -520,7 +526,13 @@ export const FdRdCalculator: React.FC = () => {
           </p>
         </div>
 
-        <div className="glass-panel-subtle grid grid-cols-2 gap-1 rounded-xl p-1">
+        <div className="glass-panel-subtle relative grid grid-cols-2 rounded-xl p-1">
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-[#141527] shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)] dark:bg-saffron ${
+              kind === 'rd' ? 'translate-x-full' : 'translate-x-0'
+            }`}
+          />
           {(['fd', 'rd'] as const).map((k) => (
             <button
               key={k}
@@ -529,9 +541,9 @@ export const FdRdCalculator: React.FC = () => {
                 setKind(k);
                 setAmount(k === 'fd' ? '100000' : '5000');
               }}
-              className={`h-8 rounded-lg text-xs font-bold transition-all ${
+              className={`relative z-10 h-8 rounded-lg text-xs font-bold transition-colors duration-200 active:scale-[0.97] ${
                 kind === k
-                  ? 'bg-[#141527] text-white shadow-xs dark:bg-saffron'
+                  ? 'text-white'
                   : 'text-text-secondary hover:text-text-primary'
               }`}
             >

@@ -71,18 +71,24 @@ export const SpendingTrendCharts: React.FC<SpendingTrendChartsProps> = ({
 
         {/* Clean segmented chart switcher */}
         <div
-          className="inline-flex items-center rounded-lg bg-surface-variant p-1"
+          className="relative grid min-w-[164px] grid-cols-2 items-center rounded-xl bg-surface-variant p-1"
           role="tablist"
           aria-label="Chart view"
         >
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-card-bg shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)] ${
+              mode === 'pace' ? 'translate-x-full' : 'translate-x-0'
+            }`}
+          />
           <button
             type="button"
             role="tab"
             aria-selected={mode === 'daily'}
             onClick={() => setMode('daily')}
-            className={`rounded-md px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+            className={`relative z-10 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-200 active:scale-[0.96] ${
               mode === 'daily'
-                ? 'bg-card-bg text-saffron shadow-sm'
+                ? 'text-saffron'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
           >
@@ -93,9 +99,9 @@ export const SpendingTrendCharts: React.FC<SpendingTrendChartsProps> = ({
             role="tab"
             aria-selected={mode === 'pace'}
             onClick={() => setMode('pace')}
-            className={`rounded-md px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+            className={`relative z-10 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-200 active:scale-[0.96] ${
               mode === 'pace'
-                ? 'bg-card-bg text-saffron shadow-sm'
+                ? 'text-saffron'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
           >

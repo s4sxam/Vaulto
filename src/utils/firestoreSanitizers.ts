@@ -4,12 +4,34 @@ export const MAX_TIMESTAMP_MS = 4102444800000; // 2100-01-01T00:00:00.000Z
 export const MIN_TIMESTAMP_MS = 946684800000; // 2000-01-01T00:00:00.000Z
 export const MIN_YEAR = 2000;
 export const MAX_YEAR = 2100;
+export const MAX_PHOTO_URL_LENGTH = 20000;
 
 const DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+export const USERNAME_REGEX = /^[a-z0-9_]{3,20}$/;
 
 export function clampStr(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, max);
+}
+
+export function normalizeUsernameInput(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^@+/, '').toLowerCase();
+}
+
+export function isValidUsername(value: unknown): value is string {
+  return typeof value === 'string' && USERNAME_REGEX.test(value);
+}
+
+export function sanitizePhotoUrl(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_PHOTO_URL_LENGTH) return '';
+  if (trimmed.startsWith('https://')) return trimmed;
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
 }
 
 export function clampNumber(
@@ -62,8 +84,10 @@ export function sanitizeFirestoreId(value: unknown, fallback = 'other'): string 
 export function normalizeMemberProfile(
   profile: Partial<FamilyMemberProfile> | undefined | null
 ): FamilyMemberProfile {
+  const cleanUsername = normalizeUsernameInput(profile?.username ?? '');
   return {
     name: clampStr(profile?.name ?? '', 40) || 'Member',
+    ...(isValidUsername(cleanUsername) ? { username: cleanUsername } : {}),
     emoji: clampStr(profile?.emoji ?? '', 16) || 'avatar:family',
   };
 }

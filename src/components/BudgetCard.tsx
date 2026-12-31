@@ -9,6 +9,7 @@ interface BudgetCardProps {
   spaceType: SpaceType;
   title: string;
   avatarKey?: string;
+  photoUrl?: string;
   budget: number;
   spent: number;
   remaining: number;
@@ -20,6 +21,7 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
   spaceType,
   title,
   avatarKey,
+  photoUrl,
   budget,
   spent,
   remaining,
@@ -90,7 +92,13 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
                 <span className="text-xl leading-none">👨‍👩‍👧‍👦</span>
               </span>
             ) : (
-              <AvatarBadge avatarKey={avatarKey} size="md" variant="glass" />
+              <AvatarBadge
+                avatarKey={avatarKey}
+                photoUrl={photoUrl}
+                name={title}
+                size="md"
+                variant="glass"
+              />
             )}
             <div className="min-w-0">
               <h2 className="truncate text-base font-bold leading-snug text-white">

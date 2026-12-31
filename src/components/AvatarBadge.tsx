@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { sanitizePhotoUrl } from '../utils/firestoreSanitizers';
 
 export interface AvatarPreset {
   key: string;
@@ -28,8 +29,9 @@ export function resolveAvatarPreset(key?: string): AvatarPreset {
 
 interface AvatarBadgeProps {
   avatarKey?: string;
+  photoUrl?: string;
   name?: string;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   variant?: 'tinted' | 'glass' | 'initials';
 }
 
@@ -42,17 +44,44 @@ function getInitials(name?: string): string {
 
 export const AvatarBadge: React.FC<AvatarBadgeProps> = ({
   avatarKey,
+  photoUrl,
   name,
   size = 'md',
   variant = 'tinted',
 }) => {
   const preset = resolveAvatarPreset(avatarKey);
+  const safePhoto = sanitizePhotoUrl(photoUrl);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [safePhoto]);
+
   const dims =
     size === 'sm'
       ? 'h-7 w-7 text-sm'
+      : size === 'xl'
+      ? 'h-16 w-16 text-3xl'
       : size === 'lg'
       ? 'h-12 w-12 text-2xl'
       : 'h-10 w-10 text-xl';
+
+  if (safePhoto && !imgFailed) {
+    return (
+      <span
+        className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-xl ring-1 ${
+          variant === 'glass' ? 'ring-white/30' : 'ring-divider'
+        } ${dims}`}
+      >
+        <img
+          src={safePhoto}
+          alt={name || 'Avatar'}
+          className="h-full w-full object-cover"
+          onError={() => setImgFailed(true)}
+        />
+      </span>
+    );
+  }
 
   if (variant === 'glass') {
     return (
@@ -69,7 +98,13 @@ export const AvatarBadge: React.FC<AvatarBadgeProps> = ({
     return (
       <span
         className={`inline-flex shrink-0 items-center justify-center rounded-full font-bold tracking-tight ${
-          size === 'sm' ? 'h-7 w-7 text-[11px]' : size === 'lg' ? 'h-12 w-12 text-base' : 'h-10 w-10 text-sm'
+          size === 'sm'
+            ? 'h-7 w-7 text-[11px]'
+            : size === 'xl'
+            ? 'h-16 w-16 text-xl'
+            : size === 'lg'
+            ? 'h-12 w-12 text-base'
+            : 'h-10 w-10 text-sm'
         }`}
         style={{
           backgroundColor: `${preset.color}1C`,

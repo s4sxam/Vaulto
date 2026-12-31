@@ -1,12 +1,14 @@
 export function formatRupees(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
   const formatter = new Intl.NumberFormat('en-IN', {
     maximumFractionDigits: 0,
   });
-  return `₹${formatter.format(Math.round(amount))}`;
+  return `₹${formatter.format(Math.round(safe))}`;
 }
 
 export function formatDate(ts: number): string {
-  const date = new Date(ts);
+  const safeTs = Number.isFinite(ts) && ts > 0 ? ts : Date.now();
+  const date = new Date(safeTs);
   const day = String(date.getDate()).padStart(2, '0');
   const month = date.toLocaleString('en-US', { month: 'short' });
   const time = date.toLocaleString('en-US', {

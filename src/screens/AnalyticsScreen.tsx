@@ -1,22 +1,13 @@
 import React, { useMemo } from 'react';
 import { ArrowLeft, BarChart3, ChevronRight, CreditCard, Download } from 'lucide-react';
 import {
-  Bar,
-  BarChart,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import {
   CategoryRadialChart,
   WeekdaySpendingChart,
 } from '../components/AnalyticsExtraCharts';
-import { AvatarBadge } from '../components/AvatarBadge';
 import { CategoryBudgetsCard } from '../components/CategoryBudgetsCard';
 import { CategoryDonutChart } from '../components/CategoryDonutChart';
 import { CategoryIconBox } from '../components/CategoryIcon';
+import { FamilyMemberSpendCard } from '../components/FamilyMemberSpendCard';
 import { MonthComparisonCard } from '../components/MonthComparisonCard';
 import { MultiMonthTrendCard } from '../components/MultiMonthTrendCard';
 import { SpaceMonthControls } from '../components/SpaceMonthControls';
@@ -47,7 +38,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
     profile,
     month,
     year,
-    darkMode,
     setPendingCategoryFilter,
   } = useVaulto();
 
@@ -65,24 +55,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
         name,
         amount: info.amount,
         iconKey: info.iconKey,
-      }))
-      .sort((a, b) => b.amount - a.amount);
-  }, [expenses]);
-
-  const byMember = useMemo(() => {
-    const totals = new Map<string, { amount: number; avatarKey: string }>();
-    for (const e of expenses) {
-      const prev = totals.get(e.userName);
-      totals.set(e.userName, {
-        amount: (prev?.amount ?? 0) + e.amount,
-        avatarKey: prev?.avatarKey ?? e.userEmoji,
-      });
-    }
-    return Array.from(totals.entries())
-      .map(([name, info]) => ({
-        name,
-        amount: info.amount,
-        avatarKey: info.avatarKey,
       }))
       .sort((a, b) => b.amount - a.amount);
   }, [expenses]);
@@ -366,93 +338,14 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
               </section>
             )}
 
-            {/* Member breakdown (family only, > 1 member) */}
-            {activeSpace === SpaceType.FAMILY && byMember.length > 1 && (
-              <section className="glass-panel flex flex-col gap-4 rounded-[24px] p-5">
-                <h2 className="text-base font-bold text-text-primary">
-                  Spending by Member
-                </h2>
-
-                <div className="h-44 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={byMember}
-                      layout="vertical"
-                      margin={{ top: 4, right: 16, left: 8, bottom: 4 }}
-                    >
-                      <XAxis
-                        type="number"
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fontSize: 10, fill: darkMode ? '#A6AAC4' : '#6B6B8A' }}
-                        tickFormatter={(v) =>
-                          v >= 1000 ? `₹${Math.round(v / 1000)}k` : `₹${v}`
-                        }
-                      />
-                      <YAxis
-                        type="category"
-                        dataKey="name"
-                        width={96}
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{
-                          fontSize: 12,
-                          fill: darkMode ? '#F3F4FA' : '#1A1A2E',
-                          fontWeight: 600,
-                        }}
-                      />
-                      <Tooltip
-                        formatter={(value) => [
-                          formatRupees(Number(value ?? 0)),
-                          'Spent',
-                        ]}
-                        contentStyle={{
-                          backgroundColor: '#1A1A2E',
-                          border: 'none',
-                          borderRadius: '10px',
-                          padding: '6px 10px',
-                          fontSize: '12px',
-                          color: '#FFFFFF',
-                        }}
-                        itemStyle={{ color: '#FFFFFF', fontWeight: 700 }}
-                      />
-                      <Bar dataKey="amount" radius={[0, 8, 8, 0]} maxBarSize={26}>
-                        {byMember.map((entry, idx) => (
-                          <Cell
-                            key={entry.name}
-                            fill={BAR_COLORS[idx % BAR_COLORS.length]}
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-
-                <div className="flex flex-col gap-3">
-                  {byMember.map((item, i) => (
-                    <BreakdownRow
-                      key={item.name}
-                      icon={
-                        <AvatarBadge
-                          avatarKey={item.avatarKey}
-                          name={item.name}
-                          size="sm"
-                          variant="initials"
-                        />
-                      }
-                      name={item.name}
-                      amount={item.amount}
-                      percent={
-                        totalSpent > 0
-                          ? Math.round((item.amount / totalSpent) * 100)
-                          : 0
-                      }
-                      total={totalSpent}
-                      color={BAR_COLORS[i % BAR_COLORS.length]}
-                    />
-                  ))}
-                </div>
-              </section>
+            {/* Member breakdown (family space) */}
+            {activeSpace === SpaceType.FAMILY && family && (
+              <FamilyMemberSpendCard
+                expenses={expenses}
+                family={family}
+                title="Spending by Member"
+                subtitle={`${family.name} · ${monthLabel}`}
+              />
             )}
           </>
         )}

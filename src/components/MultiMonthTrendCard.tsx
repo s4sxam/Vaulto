@@ -120,15 +120,21 @@ export const MultiMonthTrendCard: React.FC = () => {
             </p>
           </div>
         </div>
-        <div className="glass-panel-subtle inline-flex gap-0.5 rounded-xl p-1">
+        <div className="glass-panel-subtle relative grid min-w-[100px] grid-cols-2 rounded-xl p-1">
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-[#141527] shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)] dark:bg-saffron ${
+              range === 12 ? 'translate-x-full' : 'translate-x-0'
+            }`}
+          />
           {([6, 12] as const).map((n) => (
             <button
               key={n}
               type="button"
               onClick={() => setRange(n)}
-              className={`h-7 rounded-lg px-3 text-xs font-bold transition-all ${
+              className={`relative z-10 h-7 rounded-lg px-3 text-xs font-bold transition-colors duration-200 active:scale-[0.96] ${
                 range === n
-                  ? 'bg-[#141527] text-white dark:bg-saffron'
+                  ? 'text-white'
                   : 'text-text-secondary hover:text-text-primary'
               }`}
             >

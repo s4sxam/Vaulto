@@ -27,16 +27,24 @@ export const SpaceMonthControls: React.FC<SpaceMonthControlsProps> = ({
         <div
           role="tablist"
           aria-label="Space switcher"
-          className="glass-panel-subtle inline-flex items-center gap-0.5 rounded-xl p-1"
+          className="glass-panel-subtle relative grid min-w-[184px] grid-cols-2 items-center rounded-xl p-1"
         >
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg transition-all duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)] ${
+              activeSpace === SpaceType.FAMILY
+                ? 'translate-x-full bg-family-blue shadow-[0_3px_10px_rgba(58,134,255,0.3)]'
+                : 'translate-x-0 bg-personal-purple shadow-[0_3px_10px_rgba(139,47,201,0.3)]'
+            }`}
+          />
           <button
             type="button"
             role="tab"
             aria-selected={activeSpace === SpaceType.PERSONAL}
             onClick={() => setSpace(SpaceType.PERSONAL)}
-            className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap ${
+            className={`relative z-10 inline-flex h-7 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-colors duration-200 active:scale-[0.96] whitespace-nowrap ${
               activeSpace === SpaceType.PERSONAL
-                ? 'bg-personal-purple text-white shadow-xs'
+                ? 'text-white'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
           >
@@ -48,9 +56,9 @@ export const SpaceMonthControls: React.FC<SpaceMonthControlsProps> = ({
             role="tab"
             aria-selected={activeSpace === SpaceType.FAMILY}
             onClick={() => setSpace(SpaceType.FAMILY)}
-            className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap ${
+            className={`relative z-10 inline-flex h-7 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-colors duration-200 active:scale-[0.96] whitespace-nowrap ${
               activeSpace === SpaceType.FAMILY
-                ? 'bg-family-blue text-white shadow-xs'
+                ? 'text-white'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
           >

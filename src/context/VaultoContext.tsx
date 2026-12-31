@@ -9,7 +9,7 @@ import React, {
 } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { authRepository, GoogleSignInOutcome } from '../data/authRepository';
-import { budgetRepository } from '../data/budgetRepository';
+import { budgetRepository, RequestJoinOutcome } from '../data/budgetRepository';
 import { financeRepository } from '../data/financeRepository';
 import { plannerRepository } from '../data/plannerRepository';
 import { auth } from '../firebase/config';
@@ -19,11 +19,13 @@ import {
   CategoryBudget,
   Expense,
   FamilyGroup,
+  FamilyJoinRequest,
   FuturePlan,
   Income,
   IncomeSource,
   PaymentMethod,
   PlanPriority,
+  PublicProfile,
   Reminder,
   ReminderFrequency,
   SpaceType,
@@ -51,19 +53,24 @@ interface VaultoContextValue {
   firebaseUser: User | null;
   profile: UserProfile | null;
   family: FamilyGroup | null;
+  isFamilyAdmin: boolean;
+  joinRequests: FamilyJoinRequest[];
+  memberPublicProfiles: Record<string, PublicProfile>;
   authLoading: boolean;
+  familyLoading: boolean;
   familySkipped: boolean;
   activeSpace: SpaceType;
   month: number;
   year: number;
   darkMode: boolean;
-  toggleDarkMode: () => void;
+  toggleDarkMode: (e?: React.MouseEvent<HTMLElement>) => void;
   privacyMode: boolean;
   togglePrivacyMode: () => void;
   pendingCategoryFilter: string | null;
   setPendingCategoryFilter: (category: string | null) => void;
   categories: Category[];
   expenses: Expense[];
+  familyExpenses: Expense[];
   reminders: Reminder[];
   plans: FuturePlan[];
   incomes: Income[];
@@ -93,8 +100,27 @@ interface VaultoContextValue {
   signInWithGoogle: () => Promise<GoogleSignInOutcome>;
   signOut: () => Promise<void>;
   skipFamily: () => void;
+  checkUsernameAvailable: (
+    username: string
+  ) => Promise<{ valid: boolean; normalized: string; available: boolean }>;
+  saveProfileSetup: (input: {
+    name: string;
+    username: string;
+    emoji: string;
+    photoUrl: string;
+  }) => Promise<void>;
   createFamily: (name: string, budget: number) => Promise<FamilyGroup | null>;
-  joinFamily: (code: string) => Promise<boolean>;
+  requestJoinFamily: (code: string) => Promise<RequestJoinOutcome>;
+  cancelJoinRequest: (familyId: string) => Promise<void>;
+  approveJoinRequest: (request: FamilyJoinRequest) => Promise<void>;
+  rejectJoinRequest: (requestUid: string) => Promise<void>;
+  addMemberByIdentifier: (
+    identifier: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  removeFamilyMember: (targetUid: string) => Promise<void>;
+  promoteToAdmin: (targetUid: string) => Promise<void>;
+  removeAdminRole: (targetUid: string) => Promise<void>;
+  switchPrimaryAdmin: (targetUid: string) => Promise<void>;
   renameFamily: (name: string) => Promise<void>;
   leaveFamily: () => Promise<void>;
   updateFamilyBudget: (amount: number) => Promise<void>;
@@ -207,9 +233,14 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   const { darkMode, toggleDarkMode } = useTheme();
   const now = new Date();
   const [authLoading, setAuthLoading] = useState(true);
+  const [familyLoading, setFamilyLoading] = useState(true);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [family, setFamily] = useState<FamilyGroup | null>(null);
+  const [joinRequests, setJoinRequests] = useState<FamilyJoinRequest[]>([]);
+  const [memberPublicProfiles, setMemberPublicProfiles] = useState<
+    Record<string, PublicProfile>
+  >({});
   const [familySkipped, setFamilySkipped] = useState(false);
 
   const [activeSpace, setActiveSpace] = useState<SpaceType>(SpaceType.PERSONAL);
@@ -218,6 +249,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [familyExpensesState, setFamilyExpensesState] = useState<Expense[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [plans, setPlans] = useState<FuturePlan[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
@@ -327,7 +359,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     [showToast]
   );
 
-  // Auth readiness gate mirroring MainViewModel.kt splash gate
+  // Auth readiness gate
   useEffect(() => {
     let active = true;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -336,7 +368,10 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         setFirebaseUser(null);
         setProfile(null);
         setFamily(null);
+        setJoinRequests([]);
+        setMemberPublicProfiles({});
         setExpenses([]);
+        setFamilyExpensesState([]);
         setReminders([]);
         setPlans([]);
         setIncomes([]);
@@ -344,11 +379,13 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         setSplits([]);
         setCategories(DEFAULT_CATEGORIES);
         setPersonalBudgetState(0);
+        setFamilyLoading(false);
         setAuthLoading(false);
         return;
       }
 
       setAuthLoading(true);
+      setFamilyLoading(true);
       setFirebaseUser(user);
       try {
         const ensured = await authRepository.ensureUserProfile(user);
@@ -358,6 +395,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         console.error('Failed to load user profile:', err);
         if (active) {
           setProfile(null);
+          setFamilyLoading(false);
           showToast(
             formatFirestoreActionError(err, 'Failed to load user profile.'),
             'warning'
@@ -375,20 +413,98 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [showToast]);
 
   const uid = firebaseUser?.uid ?? null;
-  const familyId = profile?.familyId ?? '';
 
-  // Subscribe to family document when user belongs to a family
+  // Authoritative real-time family membership discovery via members array-contains uid.
+  // Guarantees family membership & members persist across logout/login, admin additions, and approvals.
   useEffect(() => {
-    if (!uid || !familyId) {
+    if (!uid) {
       setFamily(null);
+      setFamilyLoading(false);
       return;
     }
-    return budgetRepository.subscribeFamily(
-      familyId,
-      setFamily,
+    setFamilyLoading(true);
+    return budgetRepository.subscribeUserFamilies(
+      uid,
+      (foundFamily) => {
+        setFamily(foundFamily);
+        setFamilyLoading(false);
+
+        if (foundFamily) {
+          setFamilySkipped(false);
+          setProfile((prev) => {
+            if (!prev) return prev;
+            if (prev.familyId === foundFamily.id && !prev.pendingFamilyId) {
+              return prev;
+            }
+            void authRepository
+              .syncFamilyLink(uid, {
+                familyId: foundFamily.id,
+                pendingFamilyId: '',
+              })
+              .catch((err) => console.warn('Family link sync skipped:', err));
+            return { ...prev, familyId: foundFamily.id, pendingFamilyId: '' };
+          });
+        } else {
+          setProfile((prev) => {
+            if (!prev || prev.familyId === '') return prev;
+            void authRepository
+              .syncFamilyLink(uid, { familyId: '' })
+              .catch((err) => console.warn('Family unlink sync skipped:', err));
+            return { ...prev, familyId: '' };
+          });
+          setActiveSpace((prev) =>
+            prev === SpaceType.FAMILY ? SpaceType.PERSONAL : prev
+          );
+        }
+      },
+      (err) => {
+        setFamilyLoading(false);
+        handleSubscriptionError(err);
+      }
+    );
+  }, [uid, handleSubscriptionError]);
+
+  const isFamilyAdmin = useMemo(() => {
+    if (!uid || !family) return false;
+    if (family.admins.length > 0) {
+      return family.admins.includes(uid);
+    }
+    return family.createdBy === uid;
+  }, [uid, family]);
+
+  // Subscribe to pending join requests ONLY when current user is an Admin
+  useEffect(() => {
+    if (!uid || !family?.id || !isFamilyAdmin) {
+      setJoinRequests([]);
+      return;
+    }
+    return budgetRepository.subscribeJoinRequests(
+      family.id,
+      setJoinRequests,
       handleSubscriptionError
     );
-  }, [uid, familyId, handleSubscriptionError]);
+  }, [uid, family?.id, isFamilyAdmin, handleSubscriptionError]);
+
+  // Fetch public profiles (photos, @usernames, names) for all current family members
+  const memberListKey = family?.members.join(',') ?? '';
+  useEffect(() => {
+    if (!uid || !family || family.members.length === 0) {
+      setMemberPublicProfiles({});
+      return;
+    }
+    let cancelled = false;
+    void authRepository
+      .getPublicProfiles(family.members)
+      .then((map) => {
+        if (!cancelled) {
+          setMemberPublicProfiles(map);
+        }
+      })
+      .catch((err) => console.warn('Member public profiles lookup skipped:', err));
+    return () => {
+      cancelled = true;
+    };
+  }, [uid, family, memberListKey, profile?.photoUrl, profile?.username, profile?.name, profile?.emoji]);
 
   // Subscribe to custom categories
   useEffect(() => {
@@ -514,17 +630,40 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     return undefined;
   }, [uid, activeFamilyId, activeSpace, month, year, handleSubscriptionError]);
 
-  // Auto-backfill current member's profile snapshot in family doc if missing
+  // Keep family expenses synced for the Family section even when viewing Personal space
+  useEffect(() => {
+    if (!uid || !activeFamilyId) {
+      setFamilyExpensesState([]);
+      return undefined;
+    }
+    if (activeSpace === SpaceType.FAMILY) {
+      return undefined;
+    }
+    return budgetRepository.subscribeFamilyExpenses(
+      activeFamilyId,
+      month,
+      year,
+      setFamilyExpensesState,
+      handleSubscriptionError
+    );
+  }, [uid, activeFamilyId, activeSpace, month, year, handleSubscriptionError]);
+
+  const familyExpenses =
+    activeSpace === SpaceType.FAMILY ? expenses : familyExpensesState;
+
+  // Auto-backfill current member's profile snapshot in family doc if missing or outdated
   useEffect(() => {
     if (!uid || !family || !profile || !family.members.includes(uid)) return;
     const normalized = normalizeMemberProfile({
       name: profile.name,
+      username: profile.username,
       emoji: profile.emoji,
     });
     const existingEntry = family.memberProfiles?.[uid];
     if (
       !existingEntry ||
       existingEntry.name !== normalized.name ||
+      (existingEntry.username ?? '') !== (normalized.username ?? '') ||
       existingEntry.emoji !== normalized.emoji
     ) {
       void budgetRepository
@@ -631,37 +770,213 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     setFamilySkipped(true);
   }, []);
 
+  const checkUsernameAvailable = useCallback(
+    async (username: string) => {
+      return authRepository.checkUsernameAvailable(username, uid ?? undefined);
+    },
+    [uid]
+  );
+
+  const saveProfileSetup = useCallback(
+    async (input: {
+      name: string;
+      username: string;
+      emoji: string;
+      photoUrl: string;
+    }) => {
+      if (!uid) return;
+      const saved = await authRepository.saveUserProfileSetup({
+        uid,
+        name: input.name,
+        username: input.username,
+        emoji: input.emoji,
+        photoUrl: input.photoUrl,
+        previousUsername: profile?.username,
+      });
+
+      setProfile((prev) => (prev ? { ...prev, ...saved } : prev));
+      setMemberPublicProfiles((prev) => ({
+        ...prev,
+        [uid]: {
+          uid,
+          name: saved.name,
+          username: saved.username,
+          emoji: saved.emoji,
+          photoUrl: saved.photoUrl,
+          updatedAt: Date.now(),
+        },
+      }));
+
+      if (activeFamilyId) {
+        await budgetRepository
+          .syncMemberProfile(activeFamilyId, uid, {
+            name: saved.name,
+            username: saved.username,
+            emoji: saved.emoji,
+          })
+          .catch((err) => console.warn('Family member snapshot update skipped:', err));
+      }
+    },
+    [uid, profile?.username, activeFamilyId]
+  );
+
   const createFamily = useCallback(
     async (name: string, budget: number) => {
       if (!uid) return null;
       const created = await budgetRepository.createFamily(uid, name, budget, {
         name: profile?.name || firebaseUser?.displayName || 'Member',
+        username: profile?.username,
         emoji: profile?.emoji || 'avatar:family',
       });
       setFamilySkipped(false);
       setFamily(created);
-      setProfile((prev) => (prev ? { ...prev, familyId: created.id } : prev));
+      setProfile((prev) =>
+        prev ? { ...prev, familyId: created.id, pendingFamilyId: '' } : prev
+      );
       setActiveSpace(SpaceType.FAMILY);
       return created;
     },
     [uid, profile, firebaseUser]
   );
 
-  const joinFamily = useCallback(
-    async (code: string) => {
-      if (!uid) return false;
-      const joined = await budgetRepository.joinFamily(uid, code, {
+  const requestJoinFamily = useCallback(
+    async (code: string): Promise<RequestJoinOutcome> => {
+      if (!uid) return { status: 'not_found' };
+      const outcome = await budgetRepository.requestJoinFamily({
+        uid,
+        familyId: code,
         name: profile?.name || firebaseUser?.displayName || 'Member',
+        username: profile?.username || '',
         emoji: profile?.emoji || 'avatar:family',
+        photoUrl: profile?.photoUrl || '',
       });
-      if (!joined) return false;
-      setFamilySkipped(false);
-      setFamily(joined);
-      setProfile((prev) => (prev ? { ...prev, familyId: joined.id } : prev));
-      setActiveSpace(SpaceType.FAMILY);
-      return true;
+      if (outcome.status === 'already_member') {
+        setFamilySkipped(false);
+        setFamily(outcome.family);
+        setProfile((prev) =>
+          prev ? { ...prev, familyId: outcome.family.id, pendingFamilyId: '' } : prev
+        );
+        setActiveSpace(SpaceType.FAMILY);
+      } else if (
+        outcome.status === 'requested' ||
+        outcome.status === 'already_requested'
+      ) {
+        setProfile((prev) =>
+          prev ? { ...prev, pendingFamilyId: outcome.familyId } : prev
+        );
+      }
+      return outcome;
     },
     [uid, profile, firebaseUser]
+  );
+
+  const cancelJoinRequest = useCallback(
+    async (targetFamilyId: string) => {
+      if (!uid) return;
+      await budgetRepository.cancelJoinRequest(targetFamilyId, uid);
+      setProfile((prev) => (prev ? { ...prev, pendingFamilyId: '' } : prev));
+      showToast('Join request cancelled', 'info');
+    },
+    [uid, showToast]
+  );
+
+  const approveJoinRequest = useCallback(
+    async (request: FamilyJoinRequest) => {
+      if (!activeFamilyId || !isFamilyAdmin) return;
+      await budgetRepository.approveJoinRequest(activeFamilyId, request);
+      showToast(`Approved ${request.name} to join`);
+    },
+    [activeFamilyId, isFamilyAdmin, showToast]
+  );
+
+  const rejectJoinRequest = useCallback(
+    async (requestUid: string) => {
+      if (!activeFamilyId || !isFamilyAdmin) return;
+      await budgetRepository.rejectJoinRequest(activeFamilyId, requestUid);
+      showToast('Join request declined', 'info');
+    },
+    [activeFamilyId, isFamilyAdmin, showToast]
+  );
+
+  const addMemberByIdentifier = useCallback(
+    async (identifier: string): Promise<{ ok: boolean; message: string }> => {
+      if (!activeFamilyId || !isFamilyAdmin) {
+        return { ok: false, message: 'Only a family admin can add members.' };
+      }
+      const target = await authRepository.lookupUserByIdentifier(identifier);
+      if (!target) {
+        return {
+          ok: false,
+          message: 'No Vaulto user found with that username or User ID.',
+        };
+      }
+      const status = await budgetRepository.addMemberDirectly(activeFamilyId, target);
+      if (status === 'already_member') {
+        return {
+          ok: false,
+          message: `${target.name} (@${target.username}) is already in this family.`,
+        };
+      }
+      if (status === 'full') {
+        return {
+          ok: false,
+          message: 'Family group has reached the maximum of 20 members.',
+        };
+      }
+      setMemberPublicProfiles((prev) => ({ ...prev, [target.uid]: target }));
+      return {
+        ok: true,
+        message: `Added ${target.name} (@${target.username}) to the family!`,
+      };
+    },
+    [activeFamilyId, isFamilyAdmin]
+  );
+
+  const removeFamilyMember = useCallback(
+    async (targetUid: string) => {
+      if (!activeFamilyId || !isFamilyAdmin) return;
+      await budgetRepository.removeMember(activeFamilyId, targetUid);
+      showToast('Member removed from family', 'info');
+    },
+    [activeFamilyId, isFamilyAdmin, showToast]
+  );
+
+  const promoteToAdmin = useCallback(
+    async (targetUid: string) => {
+      if (!activeFamilyId || !family || !isFamilyAdmin) return;
+      if (!family.members.includes(targetUid)) return;
+      if (family.admins.includes(targetUid)) return;
+      await budgetRepository.updateFamilyAdmins(activeFamilyId, [
+        ...family.admins,
+        targetUid,
+      ]);
+      showToast('Member promoted to Admin');
+    },
+    [activeFamilyId, family, isFamilyAdmin, showToast]
+  );
+
+  const removeAdminRole = useCallback(
+    async (targetUid: string) => {
+      if (!activeFamilyId || !family || !isFamilyAdmin) return;
+      const next = family.admins.filter((a) => a !== targetUid);
+      if (next.length === 0) {
+        showToast('At least one Admin is required in the family', 'warning');
+        return;
+      }
+      await budgetRepository.updateFamilyAdmins(activeFamilyId, next);
+      showToast('Admin role removed', 'info');
+    },
+    [activeFamilyId, family, isFamilyAdmin, showToast]
+  );
+
+  const switchPrimaryAdmin = useCallback(
+    async (targetUid: string) => {
+      if (!activeFamilyId || !family || !isFamilyAdmin) return;
+      if (!family.members.includes(targetUid)) return;
+      await budgetRepository.updateFamilyAdmins(activeFamilyId, [targetUid]);
+      showToast('Primary Admin switched');
+    },
+    [activeFamilyId, family, isFamilyAdmin, showToast]
   );
 
   const renameFamily = useCallback(
@@ -677,7 +992,9 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!uid || !activeFamilyId) return;
     await budgetRepository.leaveFamily(uid, activeFamilyId);
     setFamily(null);
-    setProfile((prev) => (prev ? { ...prev, familyId: '' } : prev));
+    setProfile((prev) =>
+      prev ? { ...prev, familyId: '', pendingFamilyId: '' } : prev
+    );
     setActiveSpace(SpaceType.PERSONAL);
     setFamilySkipped(true);
     showToast('Left family group', 'info');
@@ -767,7 +1084,9 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const deleteExpense = useCallback(
     async (id: string) => {
-      const target = expenses.find((e) => e.id === id);
+      const target =
+        expenses.find((e) => e.id === id) ??
+        familyExpenses.find((e) => e.id === id);
       await budgetRepository.deleteExpense(id);
       if (target) {
         showToast('Expense removed', 'info', {
@@ -803,7 +1122,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         showToast('Expense removed', 'info');
       }
     },
-    [expenses, showToast]
+    [expenses, familyExpenses, showToast]
   );
 
   const addCustomCategory = useCallback(
@@ -826,8 +1145,17 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   const updateEmoji = useCallback(
     async (emoji: string) => {
       if (!uid || !profile) return;
+      if (profile.username) {
+        await saveProfileSetup({
+          name: profile.name,
+          username: profile.username,
+          emoji,
+          photoUrl: '',
+        });
+        return;
+      }
       const previous = profile;
-      setProfile({ ...profile, emoji });
+      setProfile({ ...profile, emoji, photoUrl: '' });
       try {
         await authRepository.updateEmoji(uid, emoji);
       } catch (err) {
@@ -835,7 +1163,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         throw err;
       }
     },
-    [uid, profile]
+    [uid, profile, saveProfileSetup]
   );
 
   // ─── REMINDERS & PLANS HANDLERS ───────────────────────────────────────────
@@ -1149,7 +1477,11 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     firebaseUser,
     profile,
     family,
+    isFamilyAdmin,
+    joinRequests,
+    memberPublicProfiles,
     authLoading,
+    familyLoading,
     familySkipped,
     activeSpace,
     month,
@@ -1162,6 +1494,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     setPendingCategoryFilter,
     categories,
     expenses,
+    familyExpenses,
     reminders,
     plans,
     incomes,
@@ -1187,8 +1520,18 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     signInWithGoogle,
     signOut,
     skipFamily,
+    checkUsernameAvailable,
+    saveProfileSetup,
     createFamily,
-    joinFamily,
+    requestJoinFamily,
+    cancelJoinRequest,
+    approveJoinRequest,
+    rejectJoinRequest,
+    addMemberByIdentifier,
+    removeFamilyMember,
+    promoteToAdmin,
+    removeAdminRole,
+    switchPrimaryAdmin,
     renameFamily,
     leaveFamily,
     updateFamilyBudget,

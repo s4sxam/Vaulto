@@ -41,6 +41,24 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^([a-zA-Z0-9_\\-]+)?$');
     }
 
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 20 && u.matches('^[a-z0-9_]{3,20}$');
+    }
+
+    function isValidOptionalUsername(u) {
+      return u is string && u.size() <= 20 && u.matches('^([a-z0-9_]{3,20})?$');
+    }
+
+    function isValidPhotoUrl(url) {
+      return url is string &&
+        url.size() <= 20000 &&
+        (
+          url == '' ||
+          url.matches('^https://.*') ||
+          url.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
     function isFamilyMember(familyId) {
       return isSignedIn() &&
         isValidId(familyId) &&
@@ -58,31 +76,101 @@ service cloud.firestore {
         request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.members;
     }
 
+    function familyAdminsList(famData) {
+      return ('admins' in famData && famData.admins is list && famData.admins.size() > 0)
+        ? famData.admins
+        : [famData.createdBy];
+    }
+
+    function isFamilyAdminData(famData) {
+      return isSignedIn() && request.auth.uid in familyAdminsList(famData);
+    }
+
+    function isFamilyAdmin(familyId) {
+      return isSignedIn() &&
+        isValidId(familyId) &&
+        exists(/databases/$(database)/documents/families/$(familyId)) &&
+        isFamilyAdminData(get(/databases/$(database)/documents/families/$(familyId)).data);
+    }
+
     // ── Validation Blueprints ───────────────────────────────────────────────
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'email', 'photoUrl', 'familyId', 'emoji', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'name', 'email', 'photoUrl', 'familyId', 'emoji', 'createdAt']) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'username', 'email', 'photoUrl', 'familyId',
+          'pendingFamilyId', 'emoji', 'profileCompleted', 'createdAt'
+        ]) &&
         isValidId(data.uid) &&
         data.uid == request.auth.uid &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        (!('username' in data) || isValidOptionalUsername(data.username)) &&
         data.email is string && data.email.size() <= 200 &&
-        data.photoUrl is string && data.photoUrl.size() <= 500 &&
+        isValidPhotoUrl(data.photoUrl) &&
         isValidOptionalId(data.familyId) &&
+        (!('pendingFamilyId' in data) || isValidOptionalId(data.pendingFamilyId)) &&
         data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16 &&
+        (!('profileCompleted' in data) || data.profileCompleted is bool) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'username', 'emoji', 'photoUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'username', 'emoji', 'photoUrl', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isValidUsername(data.username) &&
+        data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16 &&
+        isValidPhotoUrl(data.photoUrl) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameClaim(data, usernameId) {
+      return data.keys().hasAll(['username', 'uid', 'name', 'emoji', 'photoUrl', 'createdAt']) &&
+        data.keys().hasOnly(['username', 'uid', 'name', 'emoji', 'photoUrl', 'createdAt']) &&
+        isValidUsername(data.username) &&
+        data.username == usernameId &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16 &&
+        isValidPhotoUrl(data.photoUrl) &&
         data.createdAt is timestamp;
     }
 
     function isValidFamilyGroup(data) {
       return data.keys().hasAll(['id', 'name', 'createdBy', 'members', 'monthlyBudget', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'name', 'createdBy', 'members', 'monthlyBudget', 'createdAt', 'memberProfiles']) &&
+        data.keys().hasOnly(['id', 'name', 'createdBy', 'admins', 'members', 'monthlyBudget', 'createdAt', 'memberProfiles']) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 30 &&
         isValidId(data.createdBy) &&
+        (!('admins' in data) || (
+          data.admins is list &&
+          data.admins.size() >= 0 &&
+          data.admins.size() <= 20 &&
+          (data.admins.size() == 0 || data.admins[0] is string)
+        )) &&
         data.members is list && data.members.size() >= 0 && data.members.size() <= 20 &&
         (data.members.size() == 0 || data.members[0] is string) &&
         data.monthlyBudget is number && data.monthlyBudget > 0 && data.monthlyBudget <= 10000000 &&
         data.createdAt is timestamp &&
         (!('memberProfiles' in data) || (data.memberProfiles is map && data.memberProfiles.size() <= 20));
+    }
+
+    function isValidJoinRequest(data, familyId, requestId) {
+      return data.keys().hasAll(['uid', 'familyId', 'name', 'username', 'emoji', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'familyId', 'name', 'username', 'emoji', 'photoUrl', 'status', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.uid == requestId &&
+        isValidId(data.familyId) &&
+        data.familyId == familyId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isValidOptionalUsername(data.username) &&
+        data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16 &&
+        (!('photoUrl' in data) || isValidPhotoUrl(data.photoUrl)) &&
+        data.status == 'PENDING' &&
+        data.createdAt is timestamp;
     }
 
     function isValidCategory(data) {
@@ -224,6 +312,47 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    // ── Public Profiles (non-PII lookup by UID; no listing) ──────────────────
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidPublicProfile(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidPublicProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'username', 'emoji', 'photoUrl', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // ── Unique Usernames Registry (exact-match lookup only; no listing) ─────
+    match /usernames/{usernameId} {
+      allow get: if isValidUsername(usernameId) && isSignedIn();
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidUsername(usernameId) &&
+        isValidUsernameClaim(incoming(), usernameId) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerified() &&
+        isValidUsername(usernameId) &&
+        existing().uid == request.auth.uid;
+    }
+
     // ── Users (PII isolated to owner) ───────────────────────────────────────
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -234,6 +363,7 @@ service cloud.firestore {
         isOwner(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().familyId == '' &&
+        (!('pendingFamilyId' in incoming()) || incoming().pendingFamilyId == '') &&
         incoming().createdAt == request.time;
 
       allow update: if isVerified() &&
@@ -242,13 +372,20 @@ service cloud.firestore {
         isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt && (
-          // Action: Update display profile / avatar
-          (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'photoUrl', 'emoji'])) ||
-          // Action: Link or clear familyId (must be a member after the batch completes)
-          (incoming().diff(existing()).affectedKeys().hasOnly(['familyId']) && (
+          // Action: Update display profile / username / avatar / photo
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'username', 'email', 'photoUrl', 'emoji', 'profileCompleted'
+          ])) ||
+          // Action: Track or clear caller's pending join request family ID
+          (incoming().diff(existing()).affectedKeys().hasOnly(['pendingFamilyId'])) ||
+          // Action: Link or clear familyId (must be a member of that family)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['familyId', 'pendingFamilyId']) && (
             incoming().familyId == '' ||
-            (isValidId(incoming().familyId) &&
-             request.auth.uid in getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.members)
+            (isValidId(incoming().familyId) && (
+              (exists(/databases/$(database)/documents/families/$(incoming().familyId)) &&
+               request.auth.uid in get(/databases/$(database)/documents/families/$(incoming().familyId)).data.members) ||
+              request.auth.uid in getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.members
+            ))
           ))
         );
 
@@ -405,10 +542,10 @@ service cloud.firestore {
       }
     }
 
-    // ── Families ────────────────────────────────────────────────────────────
+    // ── Families (Admin-Controlled RBAC) ────────────────────────────────────
     match /families/{familyId} {
-      // Single-doc get allowed for signed-in users validating an invite Family ID.
-      // Listing strictly scoped to families where caller is a member.
+      // Single-doc get allowed for signed-in users validating a Family ID before requesting to join.
+      // Listing strictly scoped to families where caller is a member (persists membership across logout/login).
       allow get: if isValidId(familyId) && isSignedIn();
       allow list: if isSignedIn() && request.auth.uid in existing().members;
 
@@ -417,8 +554,10 @@ service cloud.firestore {
         isValidFamilyGroup(incoming()) &&
         incoming().id == familyId &&
         incoming().createdBy == request.auth.uid &&
+        incoming().admins == [request.auth.uid] &&
         incoming().members == [request.auth.uid] &&
-        incoming().createdAt == request.time;
+        incoming().createdAt == request.time &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.familyId == familyId;
 
       allow update: if isVerified() &&
         isValidId(familyId) &&
@@ -426,13 +565,15 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt && (
-          // Action: Update monthly budget (existing members only)
-          (request.auth.uid in existing().members &&
+          // Action: Admin updates monthly budget
+          (isFamilyAdminData(existing()) &&
            incoming().diff(existing()).affectedKeys().hasOnly(['monthlyBudget'])) ||
-          // Action: Rename family group (existing members only)
-          (request.auth.uid in existing().members &&
+
+          // Action: Admin renames family group
+          (isFamilyAdminData(existing()) &&
            incoming().diff(existing()).affectedKeys().hasOnly(['name'])) ||
-          // Action: Sync caller's own member profile snapshot (existing members only)
+
+          // Action: Any current member syncs their own member profile snapshot
           (request.auth.uid in existing().members &&
            incoming().diff(existing()).affectedKeys().hasOnly(['memberProfiles']) && (
              (!('memberProfiles' in existing()) &&
@@ -440,38 +581,107 @@ service cloud.firestore {
              ('memberProfiles' in existing() &&
               incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid]))
            )) ||
-          // Action: Join family by appending only caller's own UID (and optional own memberProfile)
-          (!(request.auth.uid in existing().members) &&
+
+          // Action: Admin promotes, demotes, or switches admins (at least 1 admin remains; all admins must be members)
+          (isFamilyAdminData(existing()) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['admins']) &&
+           incoming().admins is list &&
+           incoming().admins.size() >= 1 &&
+           incoming().admins.size() <= 20 &&
+           existing().members.hasAll(incoming().admins)) ||
+
+          // Action: Admin adds 1 member (by Username/UID or approving a join request)
+          (isFamilyAdminData(existing()) &&
            existing().members.size() < 20 &&
-           (incoming().diff(existing()).affectedKeys().hasOnly(['members']) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberProfiles']) && (
-              (!('memberProfiles' in existing()) &&
-               incoming().memberProfiles.keys().hasOnly([request.auth.uid])) ||
-              ('memberProfiles' in existing() &&
-               incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid]))
-            ))) &&
            incoming().members.size() == existing().members.size() + 1 &&
-           incoming().members.hasAll(existing().members) &&
-           request.auth.uid in incoming().members &&
-           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.familyId == familyId) ||
-          // Action: Leave family by removing only caller's own UID (and cleaning own profile entry)
-          (request.auth.uid in existing().members &&
-           (
+           incoming().members.hasAll(existing().members) && (
              incoming().diff(existing()).affectedKeys().hasOnly(['members']) ||
+             (incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberProfiles']) &&
+              incoming().members.hasAll(incoming().memberProfiles.keys()) && (
+                !('memberProfiles' in existing()) ||
+                (incoming().memberProfiles.diff(existing().memberProfiles).removedKeys().size() == 0 &&
+                 incoming().memberProfiles.diff(existing().memberProfiles).changedKeys().size() == 0)
+              ))
+           )) ||
+
+          // Action: Admin removes 1 member (cannot leave a non-empty family with 0 admins)
+          (isFamilyAdminData(existing()) &&
+           incoming().members.size() == existing().members.size() - 1 &&
+           existing().members.hasAll(incoming().members) && (
+             incoming().members.size() == 0
+               ? (!('admins' in incoming()) || incoming().admins.size() == 0)
+               : ('admins' in incoming() &&
+                  incoming().admins is list &&
+                  incoming().admins.size() >= 1 &&
+                  incoming().members.hasAll(incoming().admins) &&
+                  familyAdminsList(existing()).hasAll(incoming().admins))
+           ) && (
+             incoming().diff(existing()).affectedKeys().hasOnly(['members']) ||
+             incoming().diff(existing()).affectedKeys().hasOnly(['members', 'admins']) ||
+             (incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberProfiles']) &&
+              incoming().members.hasAll(incoming().memberProfiles.keys()) &&
+              (!('memberProfiles' in existing()) ||
+               (incoming().memberProfiles.diff(existing().memberProfiles).addedKeys().size() == 0 &&
+                incoming().memberProfiles.diff(existing().memberProfiles).changedKeys().size() == 0))) ||
+             (incoming().diff(existing()).affectedKeys().hasOnly(['members', 'admins', 'memberProfiles']) &&
+              incoming().members.hasAll(incoming().memberProfiles.keys()) &&
+              (!('memberProfiles' in existing()) ||
+               (incoming().memberProfiles.diff(existing().memberProfiles).addedKeys().size() == 0 &&
+                incoming().memberProfiles.diff(existing().memberProfiles).changedKeys().size() == 0)))
+           )) ||
+
+          // Action: Member leaves family voluntarily (if other members remain, at least 1 admin must remain)
+          (request.auth.uid in existing().members &&
+           incoming().members.size() == existing().members.size() - 1 &&
+           existing().members.hasAll(incoming().members) &&
+           !(request.auth.uid in incoming().members) && (
+             incoming().members.size() == 0
+               ? (!('admins' in incoming()) || incoming().admins.size() == 0)
+               : ('admins' in incoming() &&
+                  incoming().admins is list &&
+                  incoming().admins.size() >= 1 &&
+                  incoming().members.hasAll(incoming().admins) &&
+                  !(request.auth.uid in incoming().admins) &&
+                  familyAdminsList(existing()).hasAll(incoming().admins))
+           ) && (
+             incoming().diff(existing()).affectedKeys().hasOnly(['members']) ||
+             incoming().diff(existing()).affectedKeys().hasOnly(['members', 'admins']) ||
              ('memberProfiles' in existing() &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberProfiles']) &&
+              (incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberProfiles']) ||
+               incoming().diff(existing()).affectedKeys().hasOnly(['members', 'admins', 'memberProfiles'])) &&
               !(request.auth.uid in incoming().memberProfiles) &&
               incoming().memberProfiles.diff(existing().memberProfiles).removedKeys().hasOnly([request.auth.uid]) &&
               incoming().memberProfiles.diff(existing().memberProfiles).addedKeys().size() == 0 &&
               incoming().memberProfiles.diff(existing().memberProfiles).changedKeys().size() == 0)
            ) &&
-           incoming().members.size() == existing().members.size() - 1 &&
-           existing().members.hasAll(incoming().members) &&
-           !(request.auth.uid in incoming().members) &&
            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.familyId == '')
         );
 
       allow delete: if false;
+
+      // Join Requests subcollection (moderated by family admins)
+      match /joinRequests/{requestId} {
+        allow get: if isValidId(familyId) && isValidId(requestId) && isSignedIn() && (
+          isOwner(requestId) || isFamilyAdmin(familyId)
+        );
+        allow list: if isSignedIn() && isFamilyAdmin(familyId);
+
+        allow create: if isVerified() &&
+          isValidId(familyId) &&
+          isValidId(requestId) &&
+          isOwner(requestId) &&
+          isValidJoinRequest(incoming(), familyId, requestId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/families/$(familyId)) &&
+          !(request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.members);
+
+        allow update: if false;
+
+        allow delete: if isVerified() &&
+          isValidId(familyId) &&
+          isValidId(requestId) &&
+          (isOwner(requestId) || isFamilyAdmin(familyId));
+      }
     }
 
     // ── Budgets (Personal monthly budgets) ──────────────────────────────────

@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  AtSign,
   Bell,
+  Camera,
   Check,
+  CheckCircle2,
   Copy,
+  Crown,
   Download,
   Eye,
   EyeOff,
@@ -13,6 +17,7 @@ import {
   Moon,
   Pencil,
   Repeat,
+  ShieldCheck,
   Smartphone,
   Sun,
   Tag,
@@ -20,11 +25,14 @@ import {
   Upload,
   User,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { AVATAR_PRESETS, AvatarBadge } from '../components/AvatarBadge';
 import { CategoryBudgetsCard } from '../components/CategoryBudgetsCard';
 import { CategoryIconBox } from '../components/CategoryIcon';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { TactileSwitch } from '../components/TactileSwitch';
+import { ThemeSwitch } from '../components/ThemeSwitch';
 import { useVaulto } from '../context/VaultoContext';
 import { budgetRepository } from '../data/budgetRepository';
 import { financeRepository } from '../data/financeRepository';
@@ -32,10 +40,14 @@ import { PaymentMethod, SpaceType } from '../types/models';
 import { downloadJsonBackup } from '../utils/export';
 import {
   formatFirestoreActionError,
+  isValidUsername,
   MAX_TIMESTAMP_MS,
   MIN_TIMESTAMP_MS,
+  normalizeUsernameInput,
+  sanitizePhotoUrl,
 } from '../utils/firestoreSanitizers';
 import { formatRupees } from '../utils/formatters';
+import { compressProfilePhoto } from '../utils/imageUpload';
 import { countActionableReminders } from '../utils/reminderStatus';
 
 interface ImportPreviewRow {
@@ -153,6 +165,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     firebaseUser,
     profile,
     family,
+    isFamilyAdmin,
+    memberPublicProfiles,
     reminders,
     plans,
     incomes,
@@ -174,6 +188,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     updateFamilyBudget,
     renameFamily,
     leaveFamily,
+    checkUsernameAvailable,
+    saveProfileSetup,
     updateEmoji,
     deleteCustomCategory,
     addExpense,
@@ -185,6 +201,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [familyInput, setFamilyInput] = useState('');
   const [familyNameInput, setFamilyNameInput] = useState(family?.name ?? '');
   const [editingFamilyName, setEditingFamilyName] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileNameInput, setProfileNameInput] = useState(profile?.name ?? '');
+  const [profileUsernameInput, setProfileUsernameInput] = useState(
+    profile?.username ?? ''
+  );
+  const [profilePhotoInput, setProfilePhotoInput] = useState(
+    profile?.photoUrl ?? ''
+  );
+  const [checkingUsername, setCheckingUsername] = useState(false);
+  const [usernameStatus, setUsernameStatus] = useState<
+    'idle' | 'invalid' | 'available' | 'taken'
+  >('idle');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [copiedUserId, setCopiedUserId] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<string | null>(null);
   const [backingUp, setBackingUp] = useState(false);
@@ -201,6 +233,70 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       ? Notification.permission
       : 'unsupported'
   );
+
+  const googlePhoto = sanitizePhotoUrl(firebaseUser?.photoURL || '');
+
+  const adminSet = useMemo(() => {
+    if (!family) return new Set<string>();
+    return new Set(family.admins.length > 0 ? family.admins : [family.createdBy]);
+  }, [family]);
+
+  const isSoleAdminWithOthers = Boolean(
+    family &&
+      firebaseUser?.uid &&
+      isFamilyAdmin &&
+      adminSet.size <= 1 &&
+      family.members.length > 1
+  );
+
+  useEffect(() => {
+    if (!editingProfile) {
+      setProfileNameInput(profile?.name ?? '');
+      setProfileUsernameInput(profile?.username ?? '');
+      setProfilePhotoInput(profile?.photoUrl ?? '');
+    }
+  }, [editingProfile, profile?.name, profile?.username, profile?.photoUrl]);
+
+  useEffect(() => {
+    if (!editingProfile) return;
+    const clean = normalizeUsernameInput(profileUsernameInput);
+    if (!clean) {
+      setUsernameStatus('idle');
+      return;
+    }
+    if (!isValidUsername(clean)) {
+      setUsernameStatus('invalid');
+      return;
+    }
+    if (clean === profile?.username) {
+      setUsernameStatus('available');
+      return;
+    }
+    let cancelled = false;
+    setCheckingUsername(true);
+    const timer = window.setTimeout(() => {
+      void checkUsernameAvailable(clean)
+        .then((res) => {
+          if (cancelled) return;
+          if (!res.valid) {
+            setUsernameStatus('invalid');
+          } else {
+            setUsernameStatus(res.available ? 'available' : 'taken');
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setUsernameStatus('idle');
+        })
+        .finally(() => {
+          if (!cancelled) setCheckingUsername(false);
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [editingProfile, profileUsernameInput, profile?.username, checkUsernameAvailable]);
 
   useEffect(() => {
     if (personalBudget > 0 && personalInput === '') {
@@ -227,6 +323,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     return () => window.clearTimeout(t);
   }, [copied]);
 
+  useEffect(() => {
+    if (!copiedUserId) return;
+    const t = window.setTimeout(() => setCopiedUserId(false), 2000);
+    return () => window.clearTimeout(t);
+  }, [copiedUserId]);
+
   const handleCopyId = async () => {
     if (!family) return;
     try {
@@ -234,6 +336,87 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setCopied(true);
     } catch {
       setCopied(false);
+    }
+  };
+
+  const handleCopyUserId = async () => {
+    if (!profile?.uid) return;
+    try {
+      await navigator.clipboard.writeText(profile.uid);
+      setCopiedUserId(true);
+      showToast('User ID copied');
+    } catch {
+      setCopiedUserId(false);
+    }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingPhoto(true);
+    setProfileError('');
+    try {
+      const compressed = await compressProfilePhoto(file);
+      if (editingProfile) {
+        setProfilePhotoInput(compressed);
+      } else if (profile?.username) {
+        await saveProfileSetup({
+          name: profile.name,
+          username: profile.username,
+          emoji: profile.emoji,
+          photoUrl: compressed,
+        });
+        showToast('Profile photo updated');
+      } else {
+        setProfilePhotoInput(compressed);
+        setEditingProfile(true);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not load photo.';
+      setProfileError(msg);
+      showToast(msg, 'warning');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    const trimmedName = profileNameInput.trim();
+    const cleanUsername = normalizeUsernameInput(profileUsernameInput);
+    if (!trimmedName) {
+      setProfileError('Please enter your name.');
+      return;
+    }
+    if (!isValidUsername(cleanUsername)) {
+      setProfileError('Username must be 3–20 lowercase letters, numbers, or underscores.');
+      return;
+    }
+    if (usernameStatus === 'taken') {
+      setProfileError('That username is already taken.');
+      return;
+    }
+    setSavingProfile(true);
+    setProfileError('');
+    try {
+      await saveProfileSetup({
+        name: trimmedName,
+        username: cleanUsername,
+        emoji: profile.emoji || 'avatar:family',
+        photoUrl: profilePhotoInput,
+      });
+      setEditingProfile(false);
+      showToast('Profile updated');
+    } catch (err) {
+      setProfileError(
+        err instanceof Error
+          ? err.message
+          : formatFirestoreActionError(err, 'Could not update profile.')
+      );
+    } finally {
+      setSavingProfile(false);
     }
   };
 
@@ -303,21 +486,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Switch between light warm glass and midnight glass
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={darkMode}
-              onClick={toggleDarkMode}
-              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
-                darkMode ? 'bg-saffron' : 'bg-divider'
-              }`}
-            >
-              <span
-                className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                  darkMode ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
+            <ThemeSwitch
+              size="md"
+              darkMode={darkMode}
+              onToggle={toggleDarkMode}
+            />
           </div>
 
           <div className="flex items-center justify-between gap-3 border-t border-divider pt-3">
@@ -336,21 +509,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={privacyMode}
-              onClick={togglePrivacyMode}
-              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
-                privacyMode ? 'bg-saffron' : 'bg-divider'
-              }`}
-            >
-              <span
-                className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                  privacyMode ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
+            <TactileSwitch
+              checked={privacyMode}
+              onToggle={togglePrivacyMode}
+              ariaLabel="Hide Amounts (Privacy Mode)"
+              accent="saffron"
+              checkedIcon={<EyeOff size={12} strokeWidth={2.4} />}
+              uncheckedIcon={<Eye size={12} strokeWidth={2.4} />}
+            />
           </div>
 
           <div className="flex items-center justify-between gap-3 border-t border-divider pt-3">
@@ -391,25 +557,250 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           icon={<User size={16} strokeWidth={2.2} />}
           tint="#FF6B00"
         >
-          <div className="flex items-center gap-3.5">
-            <AvatarBadge avatarKey={profile?.emoji} size="lg" variant="tinted" />
-            <div className="min-w-0">
-              <p className="truncate text-base font-bold text-text-primary">
-                {profile?.name || ''}
-              </p>
-              <p className="truncate text-sm text-text-secondary">
-                {profile?.email || ''}
-              </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <AvatarBadge
+                avatarKey={profile?.emoji}
+                photoUrl={editingProfile ? profilePhotoInput : profile?.photoUrl}
+                name={profile?.name}
+                size="lg"
+                variant="tinted"
+              />
+              <div className="min-w-0">
+                <p className="truncate text-base font-bold text-text-primary">
+                  {profile?.name || ''}
+                </p>
+                {profile?.username && (
+                  <p className="truncate text-xs font-bold text-saffron-dark dark:text-saffron-light">
+                    @{profile.username}
+                  </p>
+                )}
+                <p className="truncate text-xs text-text-secondary">
+                  {profile?.email || ''}
+                </p>
+              </div>
             </div>
+
+            {!editingProfile && (
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileError('');
+                  setEditingProfile(true);
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-surface-variant px-2.5 text-xs font-semibold text-text-primary hover:bg-divider"
+              >
+                <Pencil size={12} />
+                <span>Edit Profile</span>
+              </button>
+            )}
           </div>
 
+          {profile?.uid && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-divider bg-surface-variant/40 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-text-secondary">
+                  Your User ID
+                </p>
+                <p className="truncate font-mono text-xs text-text-primary">
+                  {profile.uid}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyUserId()}
+                className="glass-panel-subtle inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-text-primary hover:bg-surface-variant"
+              >
+                {copiedUserId ? (
+                  <>
+                    <Check size={12} className="text-deep-green" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={12} />
+                    <span>Copy ID</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
+          {editingProfile && (
+            <form
+              onSubmit={(e) => void handleSaveProfile(e)}
+              className="glass-panel-subtle flex flex-col gap-3 rounded-2xl p-3.5"
+            >
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-bold text-text-primary">Display Name</span>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={profileNameInput}
+                  onChange={(e) => {
+                    setProfileNameInput(e.target.value);
+                    setProfileError('');
+                  }}
+                  className="glass-input h-10 rounded-xl px-3 text-sm font-semibold text-text-primary outline-none focus:border-saffron"
+                />
+              </label>
+
+              <div className="flex flex-col gap-1">
+                <label htmlFor="settings-username" className="text-xs font-bold text-text-primary">
+                  Unique Username
+                </label>
+                <div className="relative">
+                  <AtSign
+                    size={14}
+                    className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary"
+                  />
+                  <input
+                    id="settings-username"
+                    type="text"
+                    maxLength={20}
+                    value={profileUsernameInput}
+                    onChange={(e) => {
+                      const cleaned = e.target.value
+                        .replace(/^@+/, '')
+                        .toLowerCase()
+                        .replace(/[^a-z0-9_]/g, '');
+                      setProfileUsernameInput(cleaned);
+                      setProfileError('');
+                    }}
+                    placeholder="unique_username"
+                    className={`glass-input h-10 w-full rounded-xl pl-8 pr-8 text-sm font-semibold text-text-primary outline-none ${
+                      usernameStatus === 'taken' || usernameStatus === 'invalid'
+                        ? 'border-danger'
+                        : usernameStatus === 'available'
+                        ? 'border-deep-green'
+                        : 'focus:border-saffron'
+                    }`}
+                  />
+                  <span className="absolute top-1/2 right-2.5 -translate-y-1/2">
+                    {checkingUsername ? (
+                      <Loader2 size={14} className="animate-spin text-text-secondary" />
+                    ) : usernameStatus === 'available' ? (
+                      <CheckCircle2 size={14} className="text-deep-green" />
+                    ) : usernameStatus === 'taken' || usernameStatus === 'invalid' ? (
+                      <XCircle size={14} className="text-danger" />
+                    ) : null}
+                  </span>
+                </div>
+                <p
+                  className={`text-[11px] font-medium ${
+                    usernameStatus === 'taken' || usernameStatus === 'invalid'
+                      ? 'text-danger'
+                      : usernameStatus === 'available'
+                      ? 'text-deep-green'
+                      : 'text-text-secondary'
+                  }`}
+                >
+                  {usernameStatus === 'taken'
+                    ? 'That username is already taken.'
+                    : usernameStatus === 'invalid'
+                    ? '3–20 lowercase letters, numbers, or underscores.'
+                    : usernameStatus === 'available'
+                    ? `@${normalizeUsernameInput(profileUsernameInput)} is available.`
+                    : 'Changing your username releases your previous username.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-family-blue/12 px-2.5 text-[11px] font-bold text-family-blue hover:bg-family-blue/20">
+                  {uploadingPhoto ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Camera size={12} />
+                  )}
+                  <span>{uploadingPhoto ? 'Uploading...' : 'Upload Photo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingPhoto}
+                    onChange={(e) => void handlePhotoUpload(e)}
+                  />
+                </label>
+                {googlePhoto && profilePhotoInput !== googlePhoto && (
+                  <button
+                    type="button"
+                    onClick={() => setProfilePhotoInput(googlePhoto)}
+                    className="glass-panel-subtle h-8 rounded-xl px-2.5 text-[11px] font-semibold text-text-secondary hover:text-text-primary"
+                  >
+                    Use Google Photo
+                  </button>
+                )}
+                {profilePhotoInput && (
+                  <button
+                    type="button"
+                    onClick={() => setProfilePhotoInput('')}
+                    className="inline-flex h-8 items-center gap-1 rounded-xl bg-danger-bg px-2.5 text-[11px] font-semibold text-danger"
+                  >
+                    <Trash2 size={11} />
+                    <span>Use Avatar</span>
+                  </button>
+                )}
+              </div>
+
+              {profileError && (
+                <p className="text-xs font-semibold text-danger">{profileError}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProfile(false);
+                    setProfileError('');
+                  }}
+                  className="h-9 rounded-xl bg-surface-variant px-3.5 text-xs font-semibold text-text-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    savingProfile ||
+                    checkingUsername ||
+                    !profileNameInput.trim() ||
+                    !isValidUsername(normalizeUsernameInput(profileUsernameInput)) ||
+                    usernameStatus === 'taken'
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-saffron px-4 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {savingProfile && <Loader2 size={13} className="animate-spin" />}
+                  <span>Save Profile</span>
+                </button>
+              </div>
+            </form>
+          )}
+
           <div className="mt-1 flex flex-col gap-2">
-            <span className="text-xs font-semibold text-text-secondary">
-              Profile Emblem
-            </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-text-secondary">
+                Profile Emblem {profile?.photoUrl ? '(Tap an emblem to switch from photo)' : ''}
+              </span>
+              {!editingProfile && (
+                <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-family-blue/12 px-2 text-[11px] font-bold text-family-blue hover:bg-family-blue/20">
+                  {uploadingPhoto ? (
+                    <Loader2 size={11} className="animate-spin" />
+                  ) : (
+                    <Camera size={11} />
+                  )}
+                  <span>{uploadingPhoto ? 'Uploading...' : 'Upload Photo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingPhoto}
+                    onChange={(e) => void handlePhotoUpload(e)}
+                  />
+                </label>
+              )}
+            </div>
             <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
               {AVATAR_PRESETS.map(({ key, label, emoji }) => {
-                const selected = profile?.emoji === key;
+                const selected = !profile?.photoUrl && profile?.emoji === key;
                 return (
                   <button
                     key={key}
@@ -510,21 +901,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={rolloverEnabled}
-              onClick={toggleRollover}
-              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
-                rolloverEnabled ? 'bg-personal-purple' : 'bg-divider'
-              }`}
-            >
-              <span
-                className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                  rolloverEnabled ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
+            <TactileSwitch
+              checked={rolloverEnabled}
+              onToggle={toggleRollover}
+              ariaLabel="Budget Rollover"
+              accent="purple"
+              checkedIcon={<Check size={12} strokeWidth={2.8} />}
+              uncheckedIcon={<Repeat size={11} strokeWidth={2.4} />}
+            />
           </div>
         </SettingsSection>
 
@@ -611,8 +995,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             icon={<span className="text-base leading-none">👨‍👩‍👧‍👦</span>}
             tint="#3A86FF"
           >
-            {/* Rename family */}
-            {editingFamilyName ? (
+            {/* Rename family (Admin only) */}
+            {editingFamilyName && isFamilyAdmin ? (
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -656,22 +1040,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <span className="text-xs font-semibold text-text-secondary">
                   Group Name: <strong className="text-text-primary">{family.name}</strong>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setEditingFamilyName(true)}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-surface-variant px-2.5 text-xs font-semibold text-text-primary hover:bg-divider"
-                >
-                  <Pencil size={12} />
-                  <span>Rename</span>
-                </button>
+                {isFamilyAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => setEditingFamilyName(true)}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-surface-variant px-2.5 text-xs font-semibold text-text-primary hover:bg-divider"
+                  >
+                    <Pencil size={12} />
+                    <span>Rename</span>
+                  </button>
+                ) : (
+                  <span className="rounded-md bg-family-blue/12 px-2 py-0.5 text-[10px] font-bold text-family-blue">
+                    Admin manages group
+                  </span>
+                )}
               </div>
             )}
 
-            {/* Invite ID */}
+            {/* Family ID */}
             <div className="flex items-center justify-between gap-2 rounded-xl border border-family-blue/20 bg-family-blue/8 px-3.5 py-2.5">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-family-blue">
-                  Family Invite ID
+                  Family ID (requires Admin approval to join)
                 </p>
                 <p className="truncate font-mono text-sm text-text-primary">
                   {family.id.length > 20 ? `${family.id.slice(0, 20)}…` : family.id}
@@ -697,19 +1087,40 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </button>
             </div>
 
-            {/* Members list with real family role emojis */}
+            {/* Members list with photos, @usernames, and Admin badge */}
             <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
-                <Users size={13} aria-hidden="true" />
-                <span>Members ({family.members.length})</span>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-text-secondary">
+                <div className="flex items-center gap-1.5">
+                  <Users size={13} aria-hidden="true" />
+                  <span>Members ({family.members.length})</span>
+                </div>
+                {isFamilyAdmin && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-saffron-dark dark:text-saffron-light">
+                    <ShieldCheck size={11} />
+                    Manage roles in Family tab
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
                 {family.members.map((memberUid, idx) => {
+                  const pub = memberPublicProfiles[memberUid];
                   const mp = family.memberProfiles?.[memberUid];
                   const isYou = memberUid === firebaseUser?.uid;
-                  const label = mp?.name || (isYou ? profile?.name || 'You' : `Member ${idx + 1}`);
+                  const label =
+                    pub?.name ||
+                    mp?.name ||
+                    (isYou ? profile?.name || 'You' : `Member ${idx + 1}`);
+                  const username =
+                    pub?.username ||
+                    mp?.username ||
+                    (isYou ? profile?.username : '');
                   const emojiKey =
-                    mp?.emoji || (isYou ? profile?.emoji : 'avatar:family');
+                    pub?.emoji ||
+                    mp?.emoji ||
+                    (isYou ? profile?.emoji : 'avatar:family');
+                  const photoUrl =
+                    pub?.photoUrl || (isYou ? profile?.photoUrl : '') || '';
+                  const isAdmin = adminSet.has(memberUid);
                   return (
                     <div
                       key={memberUid}
@@ -717,57 +1128,81 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     >
                       <AvatarBadge
                         avatarKey={emojiKey}
+                        photoUrl={photoUrl}
                         name={label}
                         size="sm"
                         variant="tinted"
                       />
-                      <span className="text-xs font-semibold text-text-primary">
-                        {label}
-                        {isYou ? ' (You)' : ''}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-xs font-semibold text-text-primary">
+                          {label}
+                          {isYou ? ' (You)' : ''}
+                        </span>
+                        {username && (
+                          <span className="text-[10px] text-text-secondary">
+                            @{username}
+                          </span>
+                        )}
+                        {isAdmin && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-saffron-container px-1 py-0.5 text-[9px] font-bold text-saffron-dark dark:text-saffron-light">
+                            <Crown size={9} />
+                            Admin
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
               </div>
             </div>
 
-            {/* Shared Budget */}
-            <div className="flex items-center gap-2 pt-1">
-              <input
-                type="text"
-                inputMode="numeric"
-                value={familyInput}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === '' || (/^\d+$/.test(v) && v.length <= 7)) {
-                    setFamilyInput(v);
-                  }
-                }}
-                placeholder="Family Budget (₹)"
-                aria-label="Family Monthly Budget"
-                className="glass-input h-11 flex-1 rounded-xl px-4 text-sm font-semibold tabular-nums text-text-primary outline-none focus:border-family-blue"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  const n = Number(familyInput);
-                  if (n <= 0) return;
-                  try {
-                    await updateFamilyBudget(n);
-                    showToast('Family budget updated');
-                  } catch (err) {
-                    showToast(
-                      formatFirestoreActionError(err, 'Could not update family budget.'),
-                      'warning'
-                    );
-                  }
-                }}
-                disabled={!familyValid}
-                className="h-11 rounded-xl bg-family-blue px-5 text-sm font-bold text-white transition-colors hover:bg-[#2d74e6] disabled:opacity-50"
-              >
-                Update
-              </button>
-            </div>
+            {/* Shared Budget (Admin only) */}
+            {isFamilyAdmin ? (
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={familyInput}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === '' || (/^\d+$/.test(v) && v.length <= 7)) {
+                      setFamilyInput(v);
+                    }
+                  }}
+                  placeholder="Family Budget (₹)"
+                  aria-label="Family Monthly Budget"
+                  className="glass-input h-11 flex-1 rounded-xl px-4 text-sm font-semibold tabular-nums text-text-primary outline-none focus:border-family-blue"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const n = Number(familyInput);
+                    if (n <= 0) return;
+                    try {
+                      await updateFamilyBudget(n);
+                      showToast('Family budget updated');
+                    } catch (err) {
+                      showToast(
+                        formatFirestoreActionError(err, 'Could not update family budget.'),
+                        'warning'
+                      );
+                    }
+                  }}
+                  disabled={!familyValid}
+                  className="h-11 rounded-xl bg-family-blue px-5 text-sm font-bold text-white transition-colors hover:bg-[#2d74e6] disabled:opacity-50"
+                >
+                  Update
+                </button>
+              </div>
+            ) : (
+              <p className="pt-1 text-xs text-text-secondary tabular-nums">
+                Family monthly budget:{' '}
+                <strong className="privacy-amt font-semibold text-text-primary">
+                  {formatRupees(family.monthlyBudget)}
+                </strong>{' '}
+                (Admin only)
+              </p>
+            )}
 
             {/* Leave Family inline confirm */}
             <div className="border-t border-divider pt-3">
@@ -782,7 +1217,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-danger-bg px-3.5 py-2.5">
                   <p className="text-xs font-semibold text-danger">
-                    Leave “{family.name}”? You can rejoin later using the Invite ID.
+                    {isSoleAdminWithOthers
+                      ? 'You are the only Admin. Switch or promote another Admin in the Family tab before leaving.'
+                      : `Leave “${family.name}”? You’ll need an admin’s approval to rejoin.`}
                   </p>
                   <div className="flex items-center gap-2">
                     <button
@@ -792,23 +1229,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     >
                       Cancel
                     </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await leaveFamily();
-                          setConfirmLeave(false);
-                        } catch (err) {
-                          showToast(
-                            formatFirestoreActionError(err, 'Could not leave family group.'),
-                            'warning'
-                          );
-                        }
-                      }}
-                      className="rounded-lg bg-danger px-3 py-1.5 text-xs font-bold text-white"
-                    >
-                      Leave
-                    </button>
+                    {!isSoleAdminWithOthers && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await leaveFamily();
+                            setConfirmLeave(false);
+                          } catch (err) {
+                            showToast(
+                              formatFirestoreActionError(err, 'Could not leave family group.'),
+                              'warning'
+                            );
+                          }
+                        }}
+                        className="rounded-lg bg-danger px-3 py-1.5 text-xs font-bold text-white"
+                      >
+                        Leave
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

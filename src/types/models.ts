@@ -16,26 +16,51 @@ export type PaymentMethod = 'UPI' | 'CASH' | 'CARD' | 'BANK';
 
 export interface FamilyMemberProfile {
   name: string;
+  username?: string;
   emoji: string;
 }
 
 export interface UserProfile {
   uid: string;
   name: string;
+  username: string;
   email: string;
   photoUrl: string;
   familyId: string;
+  pendingFamilyId: string;
   emoji: string;
+  profileCompleted: boolean;
   createdAt: number;
+}
+
+export interface PublicProfile {
+  uid: string;
+  name: string;
+  username: string;
+  emoji: string;
+  photoUrl: string;
+  updatedAt: number;
 }
 
 export interface FamilyGroup {
   id: string;
   name: string;
   createdBy: string;
+  admins: string[];
   members: string[];
   memberProfiles?: Record<string, FamilyMemberProfile>;
   monthlyBudget: number;
+  createdAt: number;
+}
+
+export interface FamilyJoinRequest {
+  uid: string;
+  familyId: string;
+  name: string;
+  username: string;
+  emoji: string;
+  photoUrl?: string;
+  status: 'PENDING';
   createdAt: number;
 }
 
@@ -136,8 +161,10 @@ export interface SplitRecord {
 
 export type AppRoute =
   | 'login'
+  | 'profile_setup'
   | 'family_setup'
   | 'home'
+  | 'family'
   | 'add_expense'
   | 'analytics'
   | 'planner'

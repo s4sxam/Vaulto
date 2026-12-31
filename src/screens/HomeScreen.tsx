@@ -9,13 +9,11 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
-  Moon,
   Plus,
   Receipt,
   Search,
   Settings,
   ShoppingBag,
-  Sun,
   X,
 } from 'lucide-react';
 import { BudgetCard } from '../components/BudgetCard';
@@ -23,10 +21,12 @@ import { BudgetPaceBanner } from '../components/BudgetPaceBanner';
 import { CategoryBudgetsCard } from '../components/CategoryBudgetsCard';
 import { CategoryIcon, resolveCategoryIcon } from '../components/CategoryIcon';
 import { ExpenseRow } from '../components/ExpenseRow';
+import { FamilyMemberSpendCard } from '../components/FamilyMemberSpendCard';
 import { IncomeSection } from '../components/IncomeSection';
 import { MiniStat } from '../components/MiniStat';
 import { SpaceToggle } from '../components/SpaceToggle';
 import { SpendingSparkline } from '../components/SpendingSparkline';
+import { ThemeSwitch } from '../components/ThemeSwitch';
 import { VaultoLogo } from '../components/VaultoLogo';
 import { useVaulto } from '../context/VaultoContext';
 import { Expense, PaymentMethod, SpaceType } from '../types/models';
@@ -46,6 +46,7 @@ interface HomeScreenProps {
   onSettings: () => void;
   onTools: () => void;
   onPlanner: () => void;
+  onFamily: () => void;
 }
 
 type SortMode = 'newest' | 'highest' | 'lowest';
@@ -77,10 +78,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onSettings,
   onTools,
   onPlanner,
+  onFamily,
 }) => {
   const {
     profile,
     family,
+    isFamilyAdmin,
     activeSpace,
     setSpace,
     darkMode,
@@ -340,19 +343,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <Eye className="h-4.5 w-4.5" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={toggleDarkMode}
-              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-              title={darkMode ? 'Light Glass' : 'Dark Glass'}
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron"
-            >
-              {darkMode ? (
-                <Sun className="h-4.5 w-4.5 text-saffron-light" />
-              ) : (
-                <Moon className="h-4.5 w-4.5" />
-              )}
-            </button>
+            <ThemeSwitch
+              size="sm"
+              darkMode={darkMode}
+              onToggle={toggleDarkMode}
+              className="mx-0.5"
+            />
             <button
               type="button"
               onClick={onSettings}
@@ -384,11 +380,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             spaceType={activeSpace}
             title={cardTitle}
             avatarKey={profile?.emoji}
+            photoUrl={profile?.photoUrl}
             budget={effectiveBudget}
             spent={totalSpent}
             remaining={remaining}
             rolloverAmount={rolloverAmount}
-            onUpdateBudget={handleUpdateBudget}
+            onUpdateBudget={
+              activeSpace === SpaceType.PERSONAL || isFamilyAdmin
+                ? handleUpdateBudget
+                : undefined
+            }
           />
         </div>
 
@@ -536,6 +537,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               month={month}
               year={year}
               spaceType={activeSpace}
+            />
+          </div>
+        )}
+
+        {/* Family member spending chart & breakdown in Family space */}
+        {activeSpace === SpaceType.FAMILY && family && (
+          <div className="animate-rise-in stagger-4">
+            <FamilyMemberSpendCard
+              expenses={expenses}
+              family={family}
+              title="Spending by Family Member"
+              subtitle={`${family.name} · ${monthLabel}`}
+              onViewFamily={onFamily}
             />
           </div>
         )}

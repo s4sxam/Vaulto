@@ -358,14 +358,20 @@ export const DebtPayoffTool: React.FC = () => {
             See interest saved from extra payments or compare Snowball vs. Avalanche
           </p>
         </div>
-        <div className="glass-panel-subtle inline-flex gap-1 rounded-xl p-1">
+        <div className="glass-panel-subtle relative grid grid-cols-2 rounded-xl p-1">
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-[#141527] shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.34,1.32,0.64,1)] dark:bg-saffron ${
+              mode === 'multi' ? 'translate-x-full' : 'translate-x-0'
+            }`}
+          />
           <button
             type="button"
             onClick={() => setMode('prepay')}
-            className={`h-8 rounded-lg px-3 text-xs font-bold ${
+            className={`relative z-10 h-8 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors duration-200 active:scale-[0.97] ${
               mode === 'prepay'
-                ? 'bg-[#141527] text-white dark:bg-saffron'
-                : 'text-text-secondary'
+                ? 'text-white'
+                : 'text-text-secondary hover:text-text-primary'
             }`}
           >
             Loan Prepay
@@ -373,10 +379,10 @@ export const DebtPayoffTool: React.FC = () => {
           <button
             type="button"
             onClick={() => setMode('multi')}
-            className={`h-8 rounded-lg px-3 text-xs font-bold ${
+            className={`relative z-10 h-8 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors duration-200 active:scale-[0.97] ${
               mode === 'multi'
-                ? 'bg-[#141527] text-white dark:bg-saffron'
-                : 'text-text-secondary'
+                ? 'text-white'
+                : 'text-text-secondary hover:text-text-primary'
             }`}
           >
             Snowball vs Avalanche
