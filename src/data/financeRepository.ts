@@ -22,16 +22,39 @@ import {
   SplitParticipant,
   SplitRecord,
 } from '../types/models';
+import {
+  clampCurrency,
+  clampInt,
+  clampStr,
+  isValidFirestoreId,
+  MAX_YEAR,
+  MIN_YEAR,
+  sanitizeEpochMs,
+  sanitizeSplitParticipants,
+} from '../utils/firestoreSanitizers';
 import { generateId } from '../utils/formatters';
 
 function toEpochMs(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
-  if (typeof value === 'number') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
   return Date.now();
 }
 
-function clampStr(value: string, max: number): string {
-  return value.trim().slice(0, max);
+function forwardSnapshotError(
+  error: unknown,
+  op: OperationType,
+  path: string,
+  onError?: (err: Error) => void
+): void {
+  try {
+    handleFirestoreError(error, op, path);
+  } catch (err) {
+    if (onError && err instanceof Error) {
+      onError(err);
+    } else {
+      throw err;
+    }
+  }
 }
 
 const VALID_SOURCES: IncomeSource[] = [
@@ -108,25 +131,29 @@ export const financeRepository = {
     uid: string,
     month: number,
     year: number,
-    onData: (incomes: Income[]) => void
+    onData: (incomes: Income[]) => void,
+    onError?: (err: Error) => void
   ): Unsubscribe {
     const path = `users/${uid}/incomes`;
+    const safeMonth = clampInt(month, 1, 12, 1);
+    const safeYear = clampInt(year, MIN_YEAR, MAX_YEAR, new Date().getFullYear());
+    // Single-field query on year avoids composite index requirements
     const q = query(
       collection(db, 'users', uid, 'incomes'),
-      where('month', '==', month),
-      where('year', '==', year),
-      limit(100)
+      where('year', '==', safeYear),
+      limit(500)
     );
     return onSnapshot(
       q,
       (snap) => {
         const list = snap.docs
           .map((d) => mapIncome(d.id, d.data()))
+          .filter((item) => item.month === safeMonth)
           .sort((a, b) => b.receivedAt - a.receivedAt);
         onData(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        forwardSnapshotError(error, OperationType.LIST, path, onError);
       }
     );
   },
@@ -137,16 +164,18 @@ export const financeRepository = {
     year: number
   ): Promise<Income[]> {
     const path = `users/${uid}/incomes`;
+    const safeMonth = clampInt(month, 1, 12, 1);
+    const safeYear = clampInt(year, MIN_YEAR, MAX_YEAR, new Date().getFullYear());
     const q = query(
       collection(db, 'users', uid, 'incomes'),
-      where('month', '==', month),
-      where('year', '==', year),
-      limit(100)
+      where('year', '==', safeYear),
+      limit(500)
     );
     try {
       const snap = await getDocs(q);
       return snap.docs
         .map((d) => mapIncome(d.id, d.data()))
+        .filter((item) => item.month === safeMonth)
         .sort((a, b) => b.receivedAt - a.receivedAt);
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, path);
@@ -180,15 +209,16 @@ export const financeRepository = {
   ): Promise<void> {
     const id = generateId();
     const path = `users/${uid}/incomes/${id}`;
-    const safeAmount = Math.min(Math.max(Number(input.amount), 1), 100_000_000);
+    const safeAmount = clampCurrency(input.amount, 1, 100_000_000, 1);
+    const safeSource = VALID_SOURCES.includes(input.source) ? input.source : 'OTHER';
     const payload = {
       id,
       title: clampStr(input.title, 40) || 'Income',
       amount: safeAmount,
-      source: input.source,
-      month: input.month,
-      year: input.year,
-      receivedAt: Math.min(Math.max(input.receivedAt, 1), 4102444800000),
+      source: safeSource,
+      month: clampInt(input.month, 1, 12, 1),
+      year: clampInt(input.year, MIN_YEAR, MAX_YEAR, new Date().getFullYear()),
+      receivedAt: sanitizeEpochMs(input.receivedAt),
       note: clampStr(input.note, 100),
       createdAt: serverTimestamp(),
     };
@@ -212,16 +242,18 @@ export const financeRepository = {
       note: string;
     }
   ): Promise<void> {
+    if (!isValidFirestoreId(incomeId)) return;
     const path = `users/${uid}/incomes/${incomeId}`;
-    const safeAmount = Math.min(Math.max(Number(input.amount), 1), 100_000_000);
+    const safeAmount = clampCurrency(input.amount, 1, 100_000_000, 1);
+    const safeSource = VALID_SOURCES.includes(input.source) ? input.source : 'OTHER';
     try {
       await updateDoc(doc(db, 'users', uid, 'incomes', incomeId), {
         title: clampStr(input.title, 40) || 'Income',
         amount: safeAmount,
-        source: input.source,
-        month: input.month,
-        year: input.year,
-        receivedAt: Math.min(Math.max(input.receivedAt, 1), 4102444800000),
+        source: safeSource,
+        month: clampInt(input.month, 1, 12, 1),
+        year: clampInt(input.year, MIN_YEAR, MAX_YEAR, new Date().getFullYear()),
+        receivedAt: sanitizeEpochMs(input.receivedAt),
         note: clampStr(input.note, 100),
       });
     } catch (error) {
@@ -230,6 +262,7 @@ export const financeRepository = {
   },
 
   async deleteIncome(uid: string, incomeId: string): Promise<void> {
+    if (!isValidFirestoreId(incomeId)) return;
     const path = `users/${uid}/incomes/${incomeId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'incomes', incomeId));
@@ -242,7 +275,8 @@ export const financeRepository = {
 
   subscribeCategoryBudgets(
     uid: string,
-    onData: (budgets: CategoryBudget[]) => void
+    onData: (budgets: CategoryBudget[]) => void,
+    onError?: (err: Error) => void
   ): Unsubscribe {
     const path = `users/${uid}/categoryBudgets`;
     const q = query(collection(db, 'users', uid, 'categoryBudgets'), limit(100));
@@ -255,7 +289,7 @@ export const financeRepository = {
         onData(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        forwardSnapshotError(error, OperationType.LIST, path, onError);
       }
     );
   },
@@ -267,7 +301,7 @@ export const financeRepository = {
   ): Promise<void> {
     const id = safeCategoryBudgetId(categoryName);
     const path = `users/${uid}/categoryBudgets/${id}`;
-    const safeLimit = Math.min(Math.max(Number(limitAmount), 1), 10_000_000);
+    const safeLimit = clampCurrency(limitAmount, 1, 10_000_000, 1);
     const payload = {
       id,
       categoryName: clampStr(categoryName, 30) || 'Other',
@@ -281,6 +315,7 @@ export const financeRepository = {
   },
 
   async deleteCategoryBudget(uid: string, budgetId: string): Promise<void> {
+    if (!isValidFirestoreId(budgetId)) return;
     const path = `users/${uid}/categoryBudgets/${budgetId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'categoryBudgets', budgetId));
@@ -293,7 +328,8 @@ export const financeRepository = {
 
   subscribeSplits(
     uid: string,
-    onData: (splits: SplitRecord[]) => void
+    onData: (splits: SplitRecord[]) => void,
+    onError?: (err: Error) => void
   ): Unsubscribe {
     const path = `users/${uid}/splits`;
     const q = query(collection(db, 'users', uid, 'splits'), limit(100));
@@ -306,7 +342,7 @@ export const financeRepository = {
         onData(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        forwardSnapshotError(error, OperationType.LIST, path, onError);
       }
     );
   },
@@ -320,20 +356,19 @@ export const financeRepository = {
       participants: SplitParticipant[];
     }
   ): Promise<void> {
+    const safeParticipants = sanitizeSplitParticipants(input.participants);
+    if (safeParticipants.length === 0) {
+      throw new Error('Add at least one participant to save a split.');
+    }
+
     const id = generateId();
     const path = `users/${uid}/splits/${id}`;
-    const safeTotal = Math.min(Math.max(Number(input.totalAmount), 1), 10_000_000);
-    const safeParticipants = input.participants.slice(0, 20).map((p) => ({
-      name: clampStr(p.name, 30) || 'Friend',
-      share: Math.round(Math.max(Number(p.share) || 0, 0) * 100) / 100,
-      settled: Boolean(p.settled),
-    }));
-    if (safeParticipants.length === 0) return;
+    const safeTotal = clampCurrency(input.totalAmount, 1, 10_000_000, 1);
 
     const payload = {
       id,
       title: clampStr(input.title, 40) || 'Split Bill',
-      totalAmount: Math.round(safeTotal * 100) / 100,
+      totalAmount: safeTotal,
       paidBy: clampStr(input.paidBy, 30) || 'You',
       participants: safeParticipants,
       createdAt: serverTimestamp(),
@@ -350,10 +385,15 @@ export const financeRepository = {
     splitId: string,
     participants: SplitParticipant[]
   ): Promise<void> {
+    if (!isValidFirestoreId(splitId)) return;
+    const safeParticipants = sanitizeSplitParticipants(participants);
+    if (safeParticipants.length === 0) {
+      throw new Error('Split must keep at least one participant.');
+    }
     const path = `users/${uid}/splits/${splitId}`;
     try {
       await updateDoc(doc(db, 'users', uid, 'splits', splitId), {
-        participants: participants.slice(0, 20),
+        participants: safeParticipants,
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -361,6 +401,7 @@ export const financeRepository = {
   },
 
   async deleteSplit(uid: string, splitId: string): Promise<void> {
+    if (!isValidFirestoreId(splitId)) return;
     const path = `users/${uid}/splits/${splitId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'splits', splitId));

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useVaulto } from '../context/VaultoContext';
 import { Income, IncomeSource } from '../types/models';
+import { formatFirestoreActionError, parseDateInputMs } from '../utils/firestoreSanitizers';
 import { formatDate, formatRupees } from '../utils/formatters';
 
 interface IncomeTemplate {
@@ -78,6 +79,7 @@ export const IncomeSection: React.FC = () => {
     addIncome,
     updateIncome,
     deleteIncome,
+    showToast,
   } = useVaulto();
 
   const [expanded, setExpanded] = useState(false);
@@ -138,9 +140,11 @@ export const IncomeSection: React.FC = () => {
       setError('Enter a valid amount greater than ₹0');
       return;
     }
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const receivedAt =
-      y && m && d ? new Date(y, m - 1, d, 12, 0, 0).getTime() : Date.now();
+    const receivedAt = parseDateInputMs(dateStr);
+    if (receivedAt === null) {
+      setError('Enter a valid date between 2000 and 2099');
+      return;
+    }
     setSaving(true);
     try {
       if (editingIncome) {
@@ -183,8 +187,8 @@ export const IncomeSection: React.FC = () => {
       setSaveAsTemplate(false);
       setShowForm(false);
       setExpanded(true);
-    } catch {
-      setError('Could not save income entry.');
+    } catch (err) {
+      setError(formatFirestoreActionError(err, 'Could not save income entry.'));
     } finally {
       setSaving(false);
     }
@@ -193,15 +197,17 @@ export const IncomeSection: React.FC = () => {
   const handleLogTemplate = async (tpl: IncomeTemplate) => {
     setLoggingTplId(tpl.id);
     try {
-      const [y, m, d] = todayDateInput(month, year).split('-').map(Number);
+      const receivedAt = parseDateInputMs(todayDateInput(month, year)) ?? Date.now();
       await addIncome({
         title: tpl.title,
         amount: tpl.amount,
         source: tpl.source,
-        receivedAt: new Date(y, m - 1, d, 12, 0, 0).getTime(),
+        receivedAt,
         note: tpl.note,
       });
       setExpanded(true);
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not log recurring income.'), 'warning');
     } finally {
       setLoggingTplId(null);
     }
@@ -387,7 +393,12 @@ export const IncomeSection: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        void deleteIncome(inc.id);
+                        void deleteIncome(inc.id).catch((err) =>
+                          showToast(
+                            formatFirestoreActionError(err, 'Could not delete income.'),
+                            'warning'
+                          )
+                        );
                         setConfirmDeleteId(null);
                       }}
                       className="rounded-lg bg-danger px-2 py-1 text-[11px] font-bold text-white"
@@ -505,8 +516,13 @@ export const IncomeSection: React.FC = () => {
                 <span className="text-xs font-semibold text-text-secondary">Date</span>
                 <input
                   type="date"
+                  min="2000-01-01"
+                  max="2099-12-31"
                   value={dateStr}
-                  onChange={(e) => setDateStr(e.target.value)}
+                  onChange={(e) => {
+                    setDateStr(e.target.value);
+                    setError('');
+                  }}
                   className="glass-input h-11 rounded-xl px-3 text-sm text-text-primary outline-none"
                 />
               </label>

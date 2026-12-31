@@ -48,6 +48,16 @@ service cloud.firestore {
         request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.members;
     }
 
+    // List-safe membership helper without regex (.matches) on resource.data
+    function isFamilyListMember(familyId) {
+      return isSignedIn() &&
+        familyId is string &&
+        familyId.size() >= 1 &&
+        familyId.size() <= 128 &&
+        exists(/databases/$(database)/documents/families/$(familyId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.members;
+    }
+
     // ── Validation Blueprints ───────────────────────────────────────────────
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'email', 'photoUrl', 'familyId', 'emoji', 'createdAt']) &&
@@ -422,23 +432,43 @@ service cloud.firestore {
           // Action: Rename family group (existing members only)
           (request.auth.uid in existing().members &&
            incoming().diff(existing()).affectedKeys().hasOnly(['name'])) ||
-          // Action: Sync member profile display name & role emoji (existing members only)
+          // Action: Sync caller's own member profile snapshot (existing members only)
           (request.auth.uid in existing().members &&
-           incoming().diff(existing()).affectedKeys().hasOnly(['memberProfiles'])) ||
-          // Action: Join family by appending only caller's own UID
+           incoming().diff(existing()).affectedKeys().hasOnly(['memberProfiles']) && (
+             (!('memberProfiles' in existing()) &&
+              incoming().memberProfiles.keys().hasOnly([request.auth.uid])) ||
+             ('memberProfiles' in existing() &&
+              incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid]))
+           )) ||
+          // Action: Join family by appending only caller's own UID (and optional own memberProfile)
           (!(request.auth.uid in existing().members) &&
            existing().members.size() < 20 &&
            (incoming().diff(existing()).affectedKeys().hasOnly(['members']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberProfiles'])) &&
+            (incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberProfiles']) && (
+              (!('memberProfiles' in existing()) &&
+               incoming().memberProfiles.keys().hasOnly([request.auth.uid])) ||
+              ('memberProfiles' in existing() &&
+               incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid]))
+            ))) &&
            incoming().members.size() == existing().members.size() + 1 &&
            incoming().members.hasAll(existing().members) &&
-           request.auth.uid in incoming().members) ||
-          // Action: Leave family by removing only caller's own UID
+           request.auth.uid in incoming().members &&
+           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.familyId == familyId) ||
+          // Action: Leave family by removing only caller's own UID (and cleaning own profile entry)
           (request.auth.uid in existing().members &&
-           incoming().diff(existing()).affectedKeys().hasOnly(['members']) &&
+           (
+             incoming().diff(existing()).affectedKeys().hasOnly(['members']) ||
+             ('memberProfiles' in existing() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberProfiles']) &&
+              !(request.auth.uid in incoming().memberProfiles) &&
+              incoming().memberProfiles.diff(existing().memberProfiles).removedKeys().hasOnly([request.auth.uid]) &&
+              incoming().memberProfiles.diff(existing().memberProfiles).addedKeys().size() == 0 &&
+              incoming().memberProfiles.diff(existing().memberProfiles).changedKeys().size() == 0)
+           ) &&
            incoming().members.size() == existing().members.size() - 1 &&
            existing().members.hasAll(incoming().members) &&
-           !(request.auth.uid in incoming().members))
+           !(request.auth.uid in incoming().members) &&
+           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.familyId == '')
         );
 
       allow delete: if false;
@@ -481,7 +511,7 @@ service cloud.firestore {
 
       allow list: if isSignedIn() && (
         existing().userId == request.auth.uid ||
-        (existing().spaceType == 'FAMILY' && isFamilyMember(existing().familyId))
+        isFamilyListMember(existing().familyId)
       );
 
       allow create: if isVerified() &&

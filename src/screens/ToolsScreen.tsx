@@ -53,6 +53,7 @@ import {
   downloadExpensesCsv,
   downloadRangeExpensesCsv,
 } from '../utils/export';
+import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { formatMonthYear, formatRupees } from '../utils/formatters';
 
 interface ToolsScreenProps {
@@ -188,6 +189,8 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
         toDate: rangeTo,
       });
       showToast(`Exported ${ranged.length} records`);
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not export expenses.'), 'warning');
     } finally {
       setExportingRange(false);
     }
@@ -336,20 +339,24 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   const applyTargetBudget = async (rawAmount: number, toastPrefix?: string) => {
     const limit = Math.min(Math.round(rawAmount), 10_000_000);
     if (limit <= 0) return;
-    if (isFamilyBudgetTarget) {
-      await updateFamilyBudget(limit);
-      showToast(
-        toastPrefix
-          ? `${toastPrefix} — Family budget set to ${formatRupees(limit)}`
-          : `Family budget set to ${formatRupees(limit)}`
-      );
-    } else {
-      await setPersonalBudget(limit);
-      showToast(
-        toastPrefix
-          ? `${toastPrefix} — Personal budget set to ${formatRupees(limit)}`
-          : `Personal budget set to ${formatRupees(limit)}`
-      );
+    try {
+      if (isFamilyBudgetTarget) {
+        await updateFamilyBudget(limit);
+        showToast(
+          toastPrefix
+            ? `${toastPrefix} — Family budget set to ${formatRupees(limit)}`
+            : `Family budget set to ${formatRupees(limit)}`
+        );
+      } else {
+        await setPersonalBudget(limit);
+        showToast(
+          toastPrefix
+            ? `${toastPrefix} — Personal budget set to ${formatRupees(limit)}`
+            : `Personal budget set to ${formatRupees(limit)}`
+        );
+      }
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not update budget.'), 'warning');
     }
   };
 

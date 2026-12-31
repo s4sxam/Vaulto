@@ -53,6 +53,8 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
     try {
       await onUpdateBudget(Math.min(num, 10_000_000));
       setEditing(false);
+    } catch {
+      // Parent handler displays warning toast
     } finally {
       setSaving(false);
     }

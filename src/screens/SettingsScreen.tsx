@@ -30,6 +30,11 @@ import { budgetRepository } from '../data/budgetRepository';
 import { financeRepository } from '../data/financeRepository';
 import { PaymentMethod, SpaceType } from '../types/models';
 import { downloadJsonBackup } from '../utils/export';
+import {
+  formatFirestoreActionError,
+  MAX_TIMESTAMP_MS,
+  MIN_TIMESTAMP_MS,
+} from '../utils/firestoreSanitizers';
 import { formatRupees } from '../utils/formatters';
 import { countActionableReminders } from '../utils/reminderStatus';
 
@@ -82,7 +87,10 @@ function parseImportFile(text: string, isJson: boolean): ImportPreviewRow[] {
       const amt = Number(obj.amount);
       if (!Number.isFinite(amt) || amt <= 0) continue;
       const rawDate = Number(obj.date ?? obj.spentAt);
-      const dateMs = Number.isFinite(rawDate) && rawDate > 0 ? rawDate : Date.now();
+      const dateMs =
+        Number.isFinite(rawDate) && rawDate >= MIN_TIMESTAMP_MS && rawDate <= MAX_TIMESTAMP_MS
+          ? Math.round(rawDate)
+          : Date.now();
       const rawMethod = String(obj.paymentMethod ?? 'UPI').toUpperCase() as PaymentMethod;
       rows.push({
         dateMs,
@@ -111,12 +119,16 @@ function parseImportFile(text: string, isJson: boolean): ImportPreviewRow[] {
     if (!Number.isFinite(amt) || amt <= 0) continue;
     const rawDateStr = dateIdx >= 0 ? cols[dateIdx]?.trim() : '';
     const parsedDate = rawDateStr ? Date.parse(rawDateStr) : NaN;
+    const safeDateMs =
+      !Number.isNaN(parsedDate) && parsedDate >= MIN_TIMESTAMP_MS && parsedDate <= MAX_TIMESTAMP_MS
+        ? Math.round(parsedDate)
+        : Date.now();
     const rawMethod =
       methodIdx >= 0 ? (cols[methodIdx] ?? '').trim().toUpperCase() : 'UPI';
     const cleanNote = noteIdx >= 0 ? (cols[noteIdx] ?? '').replace(/^'/, '').trim() : '';
     const cleanCat = catIdx >= 0 ? (cols[catIdx] ?? '').replace(/^'/, '').trim() : 'Other';
     rows.push({
-      dateMs: Number.isNaN(parsedDate) ? Date.now() : parsedDate,
+      dateMs: safeDateMs,
       categoryName: cleanCat || 'Other',
       note: cleanNote.slice(0, 100),
       amount: Math.min(amt, 999_999),
@@ -402,7 +414,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <button
                     key={key}
                     type="button"
-                    onClick={() => updateEmoji(key)}
+                    onClick={() =>
+                      void updateEmoji(key).catch((err) =>
+                        showToast(
+                          formatFirestoreActionError(err, 'Could not update profile emblem.'),
+                          'warning'
+                        )
+                      )
+                    }
                     title={label}
                     aria-label={`Select ${label} emblem`}
                     aria-pressed={selected}
@@ -460,9 +479,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             />
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 const n = Number(personalInput);
-                if (n > 0) setPersonalBudget(n);
+                if (n <= 0) return;
+                try {
+                  await setPersonalBudget(n);
+                  showToast('Personal budget updated');
+                } catch (err) {
+                  showToast(
+                    formatFirestoreActionError(err, 'Could not update personal budget.'),
+                    'warning'
+                  );
+                }
               }}
               disabled={!personalValid}
               className="h-11 rounded-xl bg-personal-purple px-5 text-sm font-bold text-white transition-colors hover:bg-[#7e1fa2] disabled:opacity-50"
@@ -544,8 +572,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            await deleteCustomCategory(cat.id);
-                            setConfirmDeleteCatId(null);
+                            try {
+                              await deleteCustomCategory(cat.id);
+                              setConfirmDeleteCatId(null);
+                            } catch (err) {
+                              showToast(
+                                formatFirestoreActionError(err, 'Could not delete category.'),
+                                'warning'
+                              );
+                            }
                           }}
                           className="rounded-lg bg-danger px-2.5 py-1 text-xs font-bold text-white"
                         >
@@ -590,10 +625,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
-                    if (familyNameInput.trim()) {
+                    if (!familyNameInput.trim()) return;
+                    try {
                       await renameFamily(familyNameInput.trim());
+                      setEditingFamilyName(false);
+                    } catch (err) {
+                      showToast(
+                        formatFirestoreActionError(err, 'Could not rename family.'),
+                        'warning'
+                      );
                     }
-                    setEditingFamilyName(false);
                   }}
                   className="h-10 rounded-xl bg-family-blue px-4 text-xs font-bold text-white"
                 >
@@ -708,9 +749,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               />
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const n = Number(familyInput);
-                  if (n > 0) updateFamilyBudget(n);
+                  if (n <= 0) return;
+                  try {
+                    await updateFamilyBudget(n);
+                    showToast('Family budget updated');
+                  } catch (err) {
+                    showToast(
+                      formatFirestoreActionError(err, 'Could not update family budget.'),
+                      'warning'
+                    );
+                  }
                 }}
                 disabled={!familyValid}
                 className="h-11 rounded-xl bg-family-blue px-5 text-sm font-bold text-white transition-colors hover:bg-[#2d74e6] disabled:opacity-50"
@@ -745,8 +795,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        await leaveFamily();
-                        setConfirmLeave(false);
+                        try {
+                          await leaveFamily();
+                          setConfirmLeave(false);
+                        } catch (err) {
+                          showToast(
+                            formatFirestoreActionError(err, 'Could not leave family group.'),
+                            'warning'
+                          );
+                        }
                       }}
                       className="rounded-lg bg-danger px-3 py-1.5 text-xs font-bold text-white"
                     >
@@ -831,6 +888,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 );
                 showToast(
                   `Backup saved (${allExp.length} expenses, ${allInc.length} incomes)`
+                );
+              } catch (err) {
+                showToast(
+                  formatFirestoreActionError(err, 'Could not export backup.'),
+                  'warning'
                 );
               } finally {
                 setBackingUp(false);
@@ -932,6 +994,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         }
                         showToast(`Imported ${importRows.length} expenses`);
                         setImportRows(null);
+                      } catch (err) {
+                        showToast(
+                          formatFirestoreActionError(err, 'Could not import expenses.'),
+                          'warning'
+                        );
                       } finally {
                         setImporting(false);
                       }
@@ -950,7 +1017,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         {/* Sign Out */}
         <button
           type="button"
-          onClick={signOut}
+          onClick={() =>
+            void signOut().catch((err) =>
+              showToast(formatFirestoreActionError(err, 'Could not sign out.'), 'warning')
+            )
+          }
           className="mt-2 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-danger/30 bg-card-bg text-sm font-bold text-danger transition-colors hover:bg-danger-bg focus-visible:outline-2 focus-visible:outline-danger"
         >
           <LogOut className="h-4 w-4" />

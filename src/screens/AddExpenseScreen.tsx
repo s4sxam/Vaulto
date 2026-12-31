@@ -18,6 +18,7 @@ import {
 import { useVaulto } from '../context/VaultoContext';
 import { Category, Expense, PaymentMethod, SpaceType } from '../types/models';
 import { MAX_EXPENSE_AMOUNT, PAYMENT_METHODS } from '../utils/constants';
+import { formatFirestoreActionError, parseDateInputMs } from '../utils/firestoreSanitizers';
 import { formatRupees } from '../utils/formatters';
 
 interface AddExpenseScreenProps {
@@ -37,14 +38,9 @@ function toDateInputValue(epochMs: number): string {
   return `${y}-${m}-${day}`;
 }
 
-function dateInputToEpochMs(value: string): number {
-  const parts = value.split('-').map(Number);
-  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
-    return Date.now();
-  }
-  const [y, m, d] = parts;
+function dateInputToEpochMs(value: string): number | null {
   const now = new Date();
-  return new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds()).getTime();
+  return parseDateInputMs(value, now.getHours(), now.getMinutes(), now.getSeconds());
 }
 
 export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
@@ -117,8 +113,8 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       setNewName('');
       setNewIconKey('icon:tag');
       setShowNew(false);
-    } catch {
-      setError('Could not save category. Please try again.');
+    } catch (err) {
+      setError(formatFirestoreActionError(err, 'Could not save category. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -137,6 +133,10 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       return;
     }
     const spentAt = dateInputToEpochMs(dateStr);
+    if (spentAt === null) {
+      setError('Enter a valid date between 2000 and 2099');
+      return;
+    }
 
     if (!editingExpense && splitMode) {
       const validLines = splitLines.map((l) => ({
@@ -164,8 +164,8 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
           await addExpense(l.cat, l.amt, taggedNote.slice(0, 100), spentAt, paymentMethod);
         }
         onBack();
-      } catch {
-        setError('Could not save split expenses. Please try again.');
+      } catch (err) {
+        setError(formatFirestoreActionError(err, 'Could not save split expenses. Please try again.'));
         setSaving(false);
       }
       return;
@@ -190,8 +190,8 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         await addExpense(selCat, amt, note.trim(), spentAt, paymentMethod);
       }
       onBack();
-    } catch {
-      setError('Could not save expense. Please try again.');
+    } catch (err) {
+      setError(formatFirestoreActionError(err, 'Could not save expense. Please try again.'));
       setSaving(false);
     }
   };
@@ -345,8 +345,12 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                 <input
                   type="date"
                   value={dateStr}
+                  min="2000-01-01"
                   max="2099-12-31"
-                  onChange={(e) => setDateStr(e.target.value)}
+                  onChange={(e) => {
+                    setDateStr(e.target.value);
+                    setError('');
+                  }}
                   className="glass-input h-12 w-full rounded-2xl pl-11 pr-3 text-sm font-medium text-text-primary outline-none focus:border-saffron"
                 />
               </div>

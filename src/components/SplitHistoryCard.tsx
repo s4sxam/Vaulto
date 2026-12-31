@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useVaulto } from '../context/VaultoContext';
 import { SplitParticipant } from '../types/models';
+import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { formatDate, formatRupees } from '../utils/formatters';
 
 interface SplitHistoryCardProps {
@@ -30,8 +31,14 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
   currentPeople,
   perPerson,
 }) => {
-  const { splits, profile, addSplit, toggleSplitParticipant, deleteSplit } =
-    useVaulto();
+  const {
+    splits,
+    profile,
+    addSplit,
+    toggleSplitParticipant,
+    deleteSplit,
+    showToast,
+  } = useVaulto();
 
   const defaultPayer = profile?.name?.split(' ')[0] || 'You';
   const [title, setTitle] = useState('');
@@ -154,6 +161,8 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
       });
       setTitle('');
       setNamesRaw('');
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not save split bill.'), 'warning');
     } finally {
       setSaving(false);
     }
@@ -429,7 +438,14 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => deleteSplit(split.id)}
+                    onClick={() =>
+                      void deleteSplit(split.id).catch((err) =>
+                        showToast(
+                          formatFirestoreActionError(err, 'Could not delete split.'),
+                          'warning'
+                        )
+                      )
+                    }
                     aria-label={`Delete ${split.title}`}
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-text-secondary/60 hover:bg-danger-bg hover:text-danger"
                   >
@@ -442,7 +458,14 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
                     <button
                       key={`${split.id}_${idx}`}
                       type="button"
-                      onClick={() => toggleSplitParticipant(split, idx)}
+                      onClick={() =>
+                        void toggleSplitParticipant(split, idx).catch((err) =>
+                          showToast(
+                            formatFirestoreActionError(err, 'Could not update split.'),
+                            'warning'
+                          )
+                        )
+                      }
                       className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                         p.settled
                           ? 'border-deep-green/25 bg-deep-green-container/50'

@@ -36,6 +36,7 @@ import {
   formatRupees,
   isCurrentRealMonth,
 } from '../utils/formatters';
+import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { getReminderStatus } from '../utils/reminderStatus';
 
 interface HomeScreenProps {
@@ -154,12 +155,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   const handleUpdateBudget = async (amount: number) => {
-    if (activeSpace === SpaceType.FAMILY && family) {
-      await updateFamilyBudget(amount);
-      showToast(`Family budget updated to ${formatRupees(amount)}`);
-    } else {
-      await setPersonalBudget(amount);
-      showToast(`Personal budget set to ${formatRupees(amount)}`);
+    try {
+      if (activeSpace === SpaceType.FAMILY && family) {
+        await updateFamilyBudget(amount);
+        showToast(`Family budget updated to ${formatRupees(amount)}`);
+      } else {
+        await setPersonalBudget(amount);
+        showToast(`Personal budget set to ${formatRupees(amount)}`);
+      }
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not update budget.'), 'warning');
+      throw err;
+    }
+  };
+
+  const handleDeleteExpense = async (id: string) => {
+    try {
+      await deleteExpense(id);
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not delete expense.'), 'warning');
     }
   };
 
@@ -714,7 +728,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         paymentMethod={exp.paymentMethod}
                         canEdit={exp.userId === profile?.uid}
                         onEdit={() => onEditExpense(exp)}
-                        onDelete={() => deleteExpense(exp.id)}
+                        onDelete={() => void handleDeleteExpense(exp.id)}
                       />
                     ))}
                   </div>
@@ -735,7 +749,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     paymentMethod={exp.paymentMethod}
                     canEdit={exp.userId === profile?.uid}
                     onEdit={() => onEditExpense(exp)}
-                    onDelete={() => deleteExpense(exp.id)}
+                    onDelete={() => void handleDeleteExpense(exp.id)}
                   />
                 ))}
               </div>

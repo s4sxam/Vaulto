@@ -10,6 +10,7 @@ import {
 import { auth, db, googleProvider } from '../firebase/config';
 import { handleFirestoreError, OperationType } from '../firebase/errors';
 import { UserProfile } from '../types/models';
+import { clampStr } from '../utils/firestoreSanitizers';
 
 const PROFILE_AVATARS = [
   'avatar:user',
@@ -24,20 +25,16 @@ function pickAvatarKey(name: string): string {
   return PROFILE_AVATARS[name.length % PROFILE_AVATARS.length];
 }
 
-function clampStr(value: string, max: number): string {
-  return value.trim().slice(0, max);
-}
-
 function toEpochMs(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
-  if (typeof value === 'number') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
   return Date.now();
 }
 
 export function mapUserProfile(uid: string, data: Record<string, unknown>): UserProfile {
   return {
     uid: typeof data.uid === 'string' ? data.uid : uid,
-    name: typeof data.name === 'string' ? data.name : 'Family Member',
+    name: typeof data.name === 'string' && data.name ? data.name : 'Family Member',
     email: typeof data.email === 'string' ? data.email : '',
     photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : '',
     familyId: typeof data.familyId === 'string' ? data.familyId : '',
@@ -50,6 +47,9 @@ export type GoogleSignInOutcome =
   | { status: 'success'; user: User }
   | { status: 'cancelled' }
   | { status: 'error'; message: string };
+
+// Deduplicate concurrent ensureUserProfile calls triggered by signInWithPopup + onAuthStateChanged
+const inFlightProfileEnsures = new Map<string, Promise<UserProfile>>();
 
 export const authRepository = {
   async signInWithGoogle(): Promise<GoogleSignInOutcome> {
@@ -81,6 +81,12 @@ export const authRepository = {
           message: 'This domain is not authorized for Google Sign-In in Firebase Console.',
         };
       }
+      if (error instanceof Error && error.message.includes('verify your email')) {
+        return {
+          status: 'error',
+          message: error.message,
+        };
+      }
       console.error('Google Sign-In failed:', error);
       return {
         status: 'error',
@@ -90,52 +96,75 @@ export const authRepository = {
   },
 
   async ensureUserProfile(user: User): Promise<UserProfile> {
-    const path = `users/${user.uid}`;
-    const ref = doc(db, 'users', user.uid);
-    const displayName = clampStr(user.displayName || 'Family Member', 100) || 'Family Member';
-    const email = clampStr(user.email || '', 200);
-    const photoUrl = clampStr(user.photoURL || '', 500);
+    const existingPromise = inFlightProfileEnsures.get(user.uid);
+    if (existingPromise) {
+      return existingPromise;
+    }
 
+    const promise = (async (): Promise<UserProfile> => {
+      const path = `users/${user.uid}`;
+      const ref = doc(db, 'users', user.uid);
+      const displayName = clampStr(user.displayName || 'Family Member', 100) || 'Family Member';
+      const email = clampStr(user.email || '', 200);
+      const photoUrl = clampStr(user.photoURL || '', 500);
+
+      try {
+        const snap = await getDoc(ref);
+        if (!snap.exists()) {
+          if (!user.emailVerified) {
+            throw new Error(
+              'Please verify your email address with Google before creating a Vaulto profile.'
+            );
+          }
+          const emoji = pickAvatarKey(displayName);
+          await setDoc(ref, {
+            uid: user.uid,
+            name: displayName,
+            email,
+            photoUrl,
+            familyId: '',
+            emoji,
+            createdAt: serverTimestamp(),
+          });
+          return {
+            uid: user.uid,
+            name: displayName,
+            email,
+            photoUrl,
+            familyId: '',
+            emoji,
+            createdAt: Date.now(),
+          };
+        }
+
+        const existing = mapUserProfile(user.uid, snap.data());
+        if (
+          user.emailVerified &&
+          (existing.name !== displayName ||
+            existing.email !== email ||
+            existing.photoUrl !== photoUrl)
+        ) {
+          await updateDoc(ref, {
+            name: displayName,
+            email,
+            photoUrl,
+          });
+          return { ...existing, name: displayName, email, photoUrl };
+        }
+        return existing;
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('verify your email')) {
+          throw error;
+        }
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    })();
+
+    inFlightProfileEnsures.set(user.uid, promise);
     try {
-      const snap = await getDoc(ref);
-      if (!snap.exists()) {
-        const emoji = pickAvatarKey(displayName);
-        await setDoc(ref, {
-          uid: user.uid,
-          name: displayName,
-          email,
-          photoUrl,
-          familyId: '',
-          emoji,
-          createdAt: serverTimestamp(),
-        });
-        return {
-          uid: user.uid,
-          name: displayName,
-          email,
-          photoUrl,
-          familyId: '',
-          emoji,
-          createdAt: Date.now(),
-        };
-      }
-
-      const existing = mapUserProfile(user.uid, snap.data());
-      if (
-        existing.name !== displayName ||
-        existing.email !== email ||
-        existing.photoUrl !== photoUrl
-      ) {
-        await updateDoc(ref, {
-          name: displayName,
-          email,
-          photoUrl,
-        });
-        return { ...existing, name: displayName, email, photoUrl };
-      }
-      return existing;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      return await promise;
+    } finally {
+      inFlightProfileEnsures.delete(user.uid);
     }
   },
 

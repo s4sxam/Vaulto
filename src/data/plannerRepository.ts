@@ -19,16 +19,43 @@ import {
   Reminder,
   ReminderFrequency,
 } from '../types/models';
+import {
+  clampCurrency,
+  clampInt,
+  clampStr,
+  isValidFirestoreId,
+} from '../utils/firestoreSanitizers';
 import { generateId } from '../utils/formatters';
 
 function toEpochMs(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
-  if (typeof value === 'number') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
   return Date.now();
 }
 
-function clampStr(value: string, max: number): string {
-  return value.trim().slice(0, max);
+function forwardSnapshotError(
+  error: unknown,
+  op: OperationType,
+  path: string,
+  onError?: (err: Error) => void
+): void {
+  try {
+    handleFirestoreError(error, op, path);
+  } catch (err) {
+    if (onError && err instanceof Error) {
+      onError(err);
+    } else {
+      throw err;
+    }
+  }
+}
+
+function sanitizeFrequency(freq: ReminderFrequency): ReminderFrequency {
+  return freq === 'WEEKLY' || freq === 'ONCE' ? freq : 'MONTHLY';
+}
+
+function sanitizePriority(prio: PlanPriority): PlanPriority {
+  return prio === 'HIGH' || prio === 'LOW' ? prio : 'MEDIUM';
 }
 
 function mapReminder(id: string, data: Record<string, unknown>): Reminder {
@@ -85,7 +112,8 @@ export const plannerRepository = {
 
   subscribeReminders(
     uid: string,
-    onData: (reminders: Reminder[]) => void
+    onData: (reminders: Reminder[]) => void,
+    onError?: (err: Error) => void
   ): Unsubscribe {
     const path = `users/${uid}/reminders`;
     const q = query(collection(db, 'users', uid, 'reminders'), limit(100));
@@ -98,7 +126,7 @@ export const plannerRepository = {
         onData(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        forwardSnapshotError(error, OperationType.LIST, path, onError);
       }
     );
   },
@@ -117,14 +145,14 @@ export const plannerRepository = {
   ): Promise<void> {
     const id = generateId();
     const path = `users/${uid}/reminders/${id}`;
-    const safeAmount = Math.min(Math.max(Number(input.amount), 1), 10_000_000);
-    const safeDay = Math.min(Math.max(Math.round(Number(input.dueDay)), 1), 31);
+    const safeAmount = clampCurrency(input.amount, 1, 10_000_000, 1);
+    const safeDay = clampInt(input.dueDay, 1, 31, 1);
     const payload = {
       id,
       title: clampStr(input.title, 40) || 'Bill Reminder',
       amount: safeAmount,
       dueDay: safeDay,
-      frequency: input.frequency,
+      frequency: sanitizeFrequency(input.frequency),
       categoryName: clampStr(input.categoryName, 30) || 'Bills',
       categoryEmoji: clampStr(input.categoryEmoji, 16) || 'icon:bolt',
       note: clampStr(input.note, 100),
@@ -143,6 +171,7 @@ export const plannerRepository = {
     reminderId: string,
     monthKey: string
   ): Promise<void> {
+    if (!isValidFirestoreId(reminderId)) return;
     const path = `users/${uid}/reminders/${reminderId}`;
     const validKey = /^(([1-9]|1[0-2])-[0-9]{4})?$/.test(monthKey)
       ? monthKey
@@ -169,15 +198,16 @@ export const plannerRepository = {
       note: string;
     }
   ): Promise<void> {
+    if (!isValidFirestoreId(reminderId)) return;
     const path = `users/${uid}/reminders/${reminderId}`;
-    const safeAmount = Math.min(Math.max(Number(input.amount), 1), 10_000_000);
-    const safeDay = Math.min(Math.max(Math.round(Number(input.dueDay)), 1), 31);
+    const safeAmount = clampCurrency(input.amount, 1, 10_000_000, 1);
+    const safeDay = clampInt(input.dueDay, 1, 31, 1);
     try {
       await updateDoc(doc(db, 'users', uid, 'reminders', reminderId), {
         title: clampStr(input.title, 40) || 'Bill Reminder',
         amount: safeAmount,
         dueDay: safeDay,
-        frequency: input.frequency,
+        frequency: sanitizeFrequency(input.frequency),
         categoryName: clampStr(input.categoryName, 30) || 'Bills',
         categoryEmoji: clampStr(input.categoryEmoji, 16) || 'icon:bolt',
         note: clampStr(input.note, 100),
@@ -188,6 +218,7 @@ export const plannerRepository = {
   },
 
   async deleteReminder(uid: string, reminderId: string): Promise<void> {
+    if (!isValidFirestoreId(reminderId)) return;
     const path = `users/${uid}/reminders/${reminderId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'reminders', reminderId));
@@ -200,7 +231,8 @@ export const plannerRepository = {
 
   subscribePlans(
     uid: string,
-    onData: (plans: FuturePlan[]) => void
+    onData: (plans: FuturePlan[]) => void,
+    onError?: (err: Error) => void
   ): Unsubscribe {
     const path = `users/${uid}/plans`;
     const q = query(collection(db, 'users', uid, 'plans'), limit(100));
@@ -220,7 +252,7 @@ export const plannerRepository = {
         onData(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        forwardSnapshotError(error, OperationType.LIST, path, onError);
       }
     );
   },
@@ -241,18 +273,9 @@ export const plannerRepository = {
   ): Promise<void> {
     const id = generateId();
     const path = `users/${uid}/plans/${id}`;
-    const safeTarget = Math.min(
-      Math.max(Number(input.targetAmount), 1),
-      100_000_000
-    );
-    const safeSaved = Math.min(
-      Math.max(Number(input.savedAmount) || 0, 0),
-      100_000_000
-    );
-    const safeMonthly = Math.min(
-      Math.max(Number(input.monthlySave) || 0, 0),
-      10_000_000
-    );
+    const safeTarget = clampCurrency(input.targetAmount, 1, 100_000_000, 1);
+    const safeSaved = clampCurrency(input.savedAmount, 0, 100_000_000, 0);
+    const safeMonthly = clampCurrency(input.monthlySave, 0, 10_000_000, 0);
     const safeDate = /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.targetDate)
       ? input.targetDate
       : '';
@@ -262,7 +285,7 @@ export const plannerRepository = {
       targetAmount: safeTarget,
       savedAmount: safeSaved,
       monthlySave: safeMonthly,
-      priority: input.priority,
+      priority: sanitizePriority(input.priority),
       targetDate: safeDate,
       categoryName: clampStr(input.categoryName, 30) || 'Shopping',
       categoryEmoji: clampStr(input.categoryEmoji, 16) || 'icon:shopping',
@@ -282,8 +305,9 @@ export const plannerRepository = {
     planId: string,
     savedAmount: number
   ): Promise<void> {
+    if (!isValidFirestoreId(planId)) return;
     const path = `users/${uid}/plans/${planId}`;
-    const safeSaved = Math.min(Math.max(Number(savedAmount) || 0, 0), 100_000_000);
+    const safeSaved = clampCurrency(savedAmount, 0, 100_000_000, 0);
     try {
       await updateDoc(doc(db, 'users', uid, 'plans', planId), {
         savedAmount: safeSaved,
@@ -299,10 +323,13 @@ export const plannerRepository = {
     purchased: boolean,
     savedAmount?: number
   ): Promise<void> {
+    if (!isValidFirestoreId(planId)) return;
     const path = `users/${uid}/plans/${planId}`;
-    const patch: { purchased: boolean; savedAmount?: number } = { purchased };
+    const patch: { purchased: boolean; savedAmount?: number } = {
+      purchased: Boolean(purchased),
+    };
     if (typeof savedAmount === 'number') {
-      patch.savedAmount = Math.min(Math.max(savedAmount, 0), 100_000_000);
+      patch.savedAmount = clampCurrency(savedAmount, 0, 100_000_000, 0);
     }
     try {
       await updateDoc(doc(db, 'users', uid, 'plans', planId), patch);
@@ -326,19 +353,11 @@ export const plannerRepository = {
       note: string;
     }
   ): Promise<void> {
+    if (!isValidFirestoreId(planId)) return;
     const path = `users/${uid}/plans/${planId}`;
-    const safeTarget = Math.min(
-      Math.max(Number(input.targetAmount), 1),
-      100_000_000
-    );
-    const safeSaved = Math.min(
-      Math.max(Number(input.savedAmount) || 0, 0),
-      100_000_000
-    );
-    const safeMonthly = Math.min(
-      Math.max(Number(input.monthlySave) || 0, 0),
-      10_000_000
-    );
+    const safeTarget = clampCurrency(input.targetAmount, 1, 100_000_000, 1);
+    const safeSaved = clampCurrency(input.savedAmount, 0, 100_000_000, 0);
+    const safeMonthly = clampCurrency(input.monthlySave, 0, 10_000_000, 0);
     const safeDate = /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.targetDate)
       ? input.targetDate
       : '';
@@ -348,7 +367,7 @@ export const plannerRepository = {
         targetAmount: safeTarget,
         savedAmount: safeSaved,
         monthlySave: safeMonthly,
-        priority: input.priority,
+        priority: sanitizePriority(input.priority),
         targetDate: safeDate,
         categoryName: clampStr(input.categoryName, 30) || 'Shopping',
         categoryEmoji: clampStr(input.categoryEmoji, 16) || 'icon:shopping',
@@ -360,6 +379,7 @@ export const plannerRepository = {
   },
 
   async deletePlan(uid: string, planId: string): Promise<void> {
+    if (!isValidFirestoreId(planId)) return;
     const path = `users/${uid}/plans/${planId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'plans', planId));

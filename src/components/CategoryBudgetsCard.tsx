@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { useVaulto } from '../context/VaultoContext';
+import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { formatRupees } from '../utils/formatters';
 import { CategoryIconBox } from './CategoryIcon';
 
@@ -17,6 +18,7 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
     categoryBudgets,
     setCategoryBudget,
     deleteCategoryBudget,
+    showToast,
   } = useVaulto();
 
   const [selectedCat, setSelectedCat] = useState(
@@ -60,6 +62,8 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
     try {
       await setCategoryBudget(selectedCat, n);
       setLimitInput('');
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not save category cap.'), 'warning');
     } finally {
       setSaving(false);
     }
@@ -171,7 +175,14 @@ export const CategoryBudgetsCard: React.FC<CategoryBudgetsCardProps> = ({
                     {!compact && (
                       <button
                         type="button"
-                        onClick={() => deleteCategoryBudget(r.id)}
+                        onClick={() =>
+                          void deleteCategoryBudget(r.id).catch((err) =>
+                            showToast(
+                              formatFirestoreActionError(err, 'Could not remove category cap.'),
+                              'warning'
+                            )
+                          )
+                        }
                         aria-label={`Remove ${r.categoryName} cap`}
                         className="flex h-7 w-7 items-center justify-center rounded-lg text-text-secondary/60 hover:bg-danger-bg hover:text-danger"
                       >

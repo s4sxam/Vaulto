@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { useVaulto } from '../context/VaultoContext';
+import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 
 interface FamilySetupScreenProps {
   onSkip: () => void;
@@ -34,8 +35,13 @@ export const FamilySetupScreen: React.FC<FamilySetupScreenProps> = ({
     try {
       const created = await createFamily(familyName.trim(), budgetVal);
       if (created) onComplete();
-    } catch {
-      setBudgetError('Could not create family group. Please try again.');
+    } catch (err) {
+      setBudgetError(
+        formatFirestoreActionError(
+          err,
+          'Could not create family group. Please try again.'
+        )
+      );
     } finally {
       setLoading(false);
     }
@@ -51,10 +57,15 @@ export const FamilySetupScreen: React.FC<FamilySetupScreenProps> = ({
       if (ok) {
         onComplete();
       } else {
-        setJoinError('Family not found. Check the ID and try again.');
+        setJoinError('Family not found or full. Check the ID and try again.');
       }
-    } catch {
-      setJoinError('Could not join family. Check the ID and try again.');
+    } catch (err) {
+      setJoinError(
+        formatFirestoreActionError(
+          err,
+          'Could not join family. Check the ID and try again.'
+        )
+      );
     } finally {
       setLoading(false);
     }

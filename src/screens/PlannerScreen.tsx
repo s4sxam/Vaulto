@@ -23,6 +23,7 @@ import {
   Reminder,
   ReminderFrequency,
 } from '../types/models';
+import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { formatRupees } from '../utils/formatters';
 import { getReminderStatus } from '../utils/reminderStatus';
 
@@ -60,6 +61,7 @@ export const PlannerScreen: React.FC = () => {
     contributePlan,
     purchasePlan,
     deletePlan,
+    showToast,
   } = useVaulto();
 
   const [tab, setTab] = useState<PlannerTab>('reminders');
@@ -205,6 +207,8 @@ export const PlannerScreen: React.FC = () => {
         await addReminder(payload);
       }
       resetReminderForm();
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not save reminder.'), 'warning');
     } finally {
       setSaving(false);
     }
@@ -235,6 +239,8 @@ export const PlannerScreen: React.FC = () => {
         await addPlan(payload);
       }
       resetPlanForm();
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Could not save plan.'), 'warning');
     } finally {
       setSaving(false);
     }
@@ -244,6 +250,8 @@ export const PlannerScreen: React.FC = () => {
     setBusyId(id);
     try {
       await fn();
+    } catch (err) {
+      showToast(formatFirestoreActionError(err, 'Action failed. Please try again.'), 'warning');
     } finally {
       setBusyId(null);
     }
@@ -863,6 +871,8 @@ export const PlannerScreen: React.FC = () => {
                     </span>
                     <input
                       type="month"
+                      min="2000-01"
+                      max="2099-12"
                       value={pDate}
                       onChange={(e) => setPDate(e.target.value)}
                       className="glass-input h-10 rounded-xl px-2.5 text-xs font-semibold text-text-primary outline-none focus:border-saffron"

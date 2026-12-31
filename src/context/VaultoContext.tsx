@@ -32,6 +32,11 @@ import {
   UserProfile,
 } from '../types/models';
 import { DEFAULT_CATEGORIES } from '../utils/constants';
+import {
+  formatFirestoreActionError,
+  normalizeMemberProfile,
+  sanitizeEpochMs,
+} from '../utils/firestoreSanitizers';
 import { getDaysInMonth, isCurrentRealMonth } from '../utils/formatters';
 
 export interface ToastMessage {
@@ -305,6 +310,23 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     setToast(null);
   }, []);
 
+  const lastSyncToastAt = useRef<number>(0);
+  const handleSubscriptionError = useCallback(
+    (err: Error) => {
+      const nowMs = Date.now();
+      if (nowMs - lastSyncToastAt.current < 5000) return;
+      lastSyncToastAt.current = nowMs;
+      showToast(
+        formatFirestoreActionError(
+          err,
+          'Sync paused. Check your connection or permissions.'
+        ),
+        'warning'
+      );
+    },
+    [showToast]
+  );
+
   // Auth readiness gate mirroring MainViewModel.kt splash gate
   useEffect(() => {
     let active = true;
@@ -334,7 +356,13 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         setProfile(ensured);
       } catch (err) {
         console.error('Failed to load user profile:', err);
-        if (active) setProfile(null);
+        if (active) {
+          setProfile(null);
+          showToast(
+            formatFirestoreActionError(err, 'Failed to load user profile.'),
+            'warning'
+          );
+        }
       } finally {
         if (active) setAuthLoading(false);
       }
@@ -344,7 +372,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [showToast]);
 
   const uid = firebaseUser?.uid ?? null;
   const familyId = profile?.familyId ?? '';
@@ -355,8 +383,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       setFamily(null);
       return;
     }
-    return budgetRepository.subscribeFamily(familyId, setFamily);
-  }, [uid, familyId]);
+    return budgetRepository.subscribeFamily(
+      familyId,
+      setFamily,
+      handleSubscriptionError
+    );
+  }, [uid, familyId, handleSubscriptionError]);
 
   // Subscribe to custom categories
   useEffect(() => {
@@ -364,8 +396,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       setCategories(DEFAULT_CATEGORIES);
       return;
     }
-    return budgetRepository.subscribeUserCategories(uid, setCategories);
-  }, [uid]);
+    return budgetRepository.subscribeUserCategories(
+      uid,
+      setCategories,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
 
   // Subscribe to reminders
   useEffect(() => {
@@ -373,8 +409,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       setReminders([]);
       return;
     }
-    return plannerRepository.subscribeReminders(uid, setReminders);
-  }, [uid]);
+    return plannerRepository.subscribeReminders(
+      uid,
+      setReminders,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
 
   // Subscribe to future buy plans
   useEffect(() => {
@@ -382,8 +422,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       setPlans([]);
       return;
     }
-    return plannerRepository.subscribePlans(uid, setPlans);
-  }, [uid]);
+    return plannerRepository.subscribePlans(
+      uid,
+      setPlans,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
 
   // Subscribe to incomes for selected month/year
   useEffect(() => {
@@ -391,8 +435,14 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       setIncomes([]);
       return;
     }
-    return financeRepository.subscribeIncomes(uid, month, year, setIncomes);
-  }, [uid, month, year]);
+    return financeRepository.subscribeIncomes(
+      uid,
+      month,
+      year,
+      setIncomes,
+      handleSubscriptionError
+    );
+  }, [uid, month, year, handleSubscriptionError]);
 
   // Subscribe to per-category budgets
   useEffect(() => {
@@ -400,8 +450,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       setCategoryBudgets([]);
       return;
     }
-    return financeRepository.subscribeCategoryBudgets(uid, setCategoryBudgets);
-  }, [uid]);
+    return financeRepository.subscribeCategoryBudgets(
+      uid,
+      setCategoryBudgets,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
 
   // Subscribe to split-bill history
   useEffect(() => {
@@ -409,8 +463,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       setSplits([]);
       return;
     }
-    return financeRepository.subscribeSplits(uid, setSplits);
-  }, [uid]);
+    return financeRepository.subscribeSplits(
+      uid,
+      setSplits,
+      handleSubscriptionError
+    );
+  }, [uid, handleSubscriptionError]);
 
   // Subscribe to personal budget for selected month/year
   useEffect(() => {
@@ -422,9 +480,10 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       uid,
       month,
       year,
-      setPersonalBudgetState
+      setPersonalBudgetState,
+      handleSubscriptionError
     );
-  }, [uid, month, year]);
+  }, [uid, month, year, handleSubscriptionError]);
 
   // Subscribe to expenses for active space, month, and year
   const activeFamilyId = family?.id ?? '';
@@ -438,7 +497,8 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         uid,
         month,
         year,
-        setExpenses
+        setExpenses,
+        handleSubscriptionError
       );
     }
     if (activeSpace === SpaceType.FAMILY && activeFamilyId) {
@@ -446,31 +506,32 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         activeFamilyId,
         month,
         year,
-        setExpenses
+        setExpenses,
+        handleSubscriptionError
       );
     }
     setExpenses([]);
     return undefined;
-  }, [uid, activeFamilyId, activeSpace, month, year]);
+  }, [uid, activeFamilyId, activeSpace, month, year, handleSubscriptionError]);
 
   // Auto-backfill current member's profile snapshot in family doc if missing
   useEffect(() => {
-    if (!uid || !family || !profile) return;
+    if (!uid || !family || !profile || !family.members.includes(uid)) return;
+    const normalized = normalizeMemberProfile({
+      name: profile.name,
+      emoji: profile.emoji,
+    });
     const existingEntry = family.memberProfiles?.[uid];
     if (
       !existingEntry ||
-      existingEntry.name !== profile.name ||
-      existingEntry.emoji !== profile.emoji
+      existingEntry.name !== normalized.name ||
+      existingEntry.emoji !== normalized.emoji
     ) {
-      void budgetRepository.syncMemberProfile(
-        family.id,
-        uid,
-        { name: profile.name, emoji: profile.emoji },
-        family.memberProfiles
-      );
+      void budgetRepository
+        .syncMemberProfile(family.id, uid, normalized)
+        .catch((err) => console.warn('Member profile sync skipped:', err));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uid, family?.id, profile?.name, profile?.emoji]);
+  }, [uid, family, profile]);
 
   const currentBudget = useMemo(() => {
     if (!uid) return 0;
@@ -647,7 +708,14 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       paymentMethod?: PaymentMethod
     ) => {
       if (!uid) return;
-      const d = spentAt ? new Date(spentAt) : null;
+      if (activeSpace === SpaceType.FAMILY && !activeFamilyId) {
+        throw new Error('Join or create a family space before adding a family expense.');
+      }
+      const safeSpentAt =
+        typeof spentAt === 'number' && Number.isFinite(spentAt) && spentAt > 0
+          ? sanitizeEpochMs(spentAt)
+          : undefined;
+      const d = safeSpentAt ? new Date(safeSpentAt) : null;
       const targetMonth = d ? d.getMonth() + 1 : month;
       const targetYear = d ? d.getFullYear() : year;
       await budgetRepository.addExpense({
@@ -663,7 +731,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         note: note.trim(),
         month: targetMonth,
         year: targetYear,
-        spentAt,
+        spentAt: safeSpentAt,
         paymentMethod,
       });
     },
@@ -679,7 +747,8 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       spentAt: number,
       paymentMethod?: PaymentMethod
     ) => {
-      const d = new Date(spentAt);
+      const safeSpentAt = sanitizeEpochMs(spentAt);
+      const d = new Date(safeSpentAt);
       await budgetRepository.updateExpense(expense.id, {
         categoryId: category.id,
         categoryName: category.name,
@@ -688,7 +757,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         note: note.trim(),
         month: d.getMonth() + 1,
         year: d.getFullYear(),
-        spentAt,
+        spentAt: safeSpentAt,
         paymentMethod,
       });
       showToast('Expense updated');
@@ -721,7 +790,13 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
                 spentAt: target.date,
                 paymentMethod: target.paymentMethod,
               })
-              .then(() => showToast('Expense restored'));
+              .then(() => showToast('Expense restored'))
+              .catch((err) =>
+                showToast(
+                  formatFirestoreActionError(err, 'Could not restore expense.'),
+                  'warning'
+                )
+              );
           },
         });
       } else {
@@ -793,6 +868,10 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         await plannerRepository.setReminderPaidMonth(uid, reminder.id, '');
         showToast('Marked as unpaid', 'info');
         return;
+      }
+
+      if (markAsExpense && activeSpace === SpaceType.FAMILY && !activeFamilyId) {
+        throw new Error('Join or create a family space before logging a family expense.');
       }
 
       await plannerRepository.setReminderPaidMonth(uid, reminder.id, currentKey);
@@ -910,6 +989,9 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   const purchasePlan = useCallback(
     async (plan: FuturePlan, logExpense: boolean) => {
       if (!uid) return;
+      if (logExpense && activeSpace === SpaceType.FAMILY && !activeFamilyId) {
+        throw new Error('Join or create a family space before logging a family expense.');
+      }
       await plannerRepository.markPlanPurchased(
         uid,
         plan.id,
@@ -963,9 +1045,11 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       note: string;
     }) => {
       if (!uid) return;
-      const d = new Date(input.receivedAt);
+      const safeReceivedAt = sanitizeEpochMs(input.receivedAt);
+      const d = new Date(safeReceivedAt);
       await financeRepository.addIncome(uid, {
         ...input,
+        receivedAt: safeReceivedAt,
         month: d.getMonth() + 1,
         year: d.getFullYear(),
       });
@@ -986,9 +1070,11 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     ) => {
       if (!uid) return;
-      const d = new Date(input.receivedAt);
+      const safeReceivedAt = sanitizeEpochMs(input.receivedAt);
+      const d = new Date(safeReceivedAt);
       await financeRepository.updateIncome(uid, incomeId, {
         ...input,
+        receivedAt: safeReceivedAt,
         month: d.getMonth() + 1,
         year: d.getFullYear(),
       });
