@@ -465,11 +465,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSignIn }) => {
           <RevealBlock className="glass-panel relative overflow-hidden rounded-[32px] p-8 text-center shadow-[0_24px_70px_-18px_rgba(20,21,39,0.16)] sm:p-12">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-24 left-1/2 h-56 w-96 -translate-x-1/2 rounded-full bg-saffron/18 blur-3xl"
+              className="pointer-events-none absolute -top-28 left-1/2 h-64 w-[28rem] -translate-x-1/2 rounded-full bg-[radial-gradient(circle,rgba(255,107,0,0.18)_0%,transparent_68%)]"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -bottom-24 left-1/3 h-48 w-72 rounded-full bg-family-blue/16 blur-3xl"
+              className="pointer-events-none absolute -bottom-28 left-1/3 h-56 w-80 rounded-full bg-[radial-gradient(circle,rgba(58,134,255,0.16)_0%,transparent_68%)]"
             />
 
             <div className="relative z-10 mx-auto flex max-w-xl flex-col items-center">

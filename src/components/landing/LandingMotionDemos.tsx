@@ -43,7 +43,7 @@ export const MemberSplitDemo: React.FC = () => {
             <div
               className="h-full rounded-full transition-all duration-900 ease-[cubic-bezier(0.22,1,0.36,1)]"
               style={{
-                width: visible ? `${m.pct * 1.9}%` : '0%',
+                width: visible ? `${Math.min(m.pct * 1.9, 100)}%` : '0%',
                 transitionDelay: `${idx * 120}ms`,
                 backgroundColor: m.color,
               }}
@@ -203,13 +203,14 @@ export const UsernameSetupDemo: React.FC = () => {
 export const AdminApprovalDemo: React.FC = () => {
   const [ref, visible] = useInView<HTMLDivElement>(0.25);
   const [approved, setApproved] = useState(false);
+  const [manual, setManual] = useState(false);
 
-  // Auto-demonstrate once smoothly, while staying clickable anytime
+  // Auto-demonstrate once smoothly unless user interacted manually
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || manual) return;
     const t = window.setTimeout(() => setApproved(true), 1600);
     return () => window.clearTimeout(t);
-  }, [visible]);
+  }, [visible, manual]);
 
   return (
     <div
@@ -243,7 +244,10 @@ export const AdminApprovalDemo: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setApproved((prev) => !prev)}
+          onClick={() => {
+            setManual(true);
+            setApproved((prev) => !prev);
+          }}
           className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-all active:scale-95 ${
             approved
               ? 'bg-deep-green/14 text-deep-green hover:bg-deep-green/22'

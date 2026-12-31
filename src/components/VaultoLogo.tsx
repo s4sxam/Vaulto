@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 
 interface VaultoLogoProps {
   size?: number;
@@ -9,6 +9,8 @@ export const VaultoLogo: React.FC<VaultoLogoProps> = ({
   size = 32,
   className = '',
 }) => {
+  const gradId = useId();
+
   return (
     <svg
       width={size}
@@ -20,12 +22,12 @@ export const VaultoLogo: React.FC<VaultoLogoProps> = ({
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="vaulto-bg" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradId} x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#FF7A18" />
           <stop offset="100%" stopColor="#E65100" />
         </linearGradient>
       </defs>
-      <rect width="40" height="40" rx="11" fill="url(#vaulto-bg)" />
+      <rect width="40" height="40" rx="11" fill={`url(#${gradId})`} />
       <rect
         x="0.75"
         y="0.75"

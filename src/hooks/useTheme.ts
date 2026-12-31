@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 const STORAGE_KEY = 'vaulto-theme';
@@ -30,9 +30,8 @@ export function useTheme() {
     }
   }, [darkMode]);
 
-  const toggleDarkMode = useCallback(
-    (event?: React.MouseEvent<HTMLElement>) => {
-      const prefersReduced =
+  const toggleDarkMode = useCallback(() => {
+    const prefersReduced =
         typeof window !== 'undefined' &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -47,23 +46,9 @@ export function useTheme() {
         return;
       }
 
-      let x = window.innerWidth / 2;
-      let y = window.innerHeight / 2;
-      if (event?.currentTarget) {
-        const rect = event.currentTarget.getBoundingClientRect();
-        x = rect.left + rect.width / 2;
-        y = rect.top + rect.height / 2;
-      } else if (event && event.clientX > 0) {
-        x = event.clientX;
-        y = event.clientY;
-      }
-
-      const endRadius = Math.hypot(
-        Math.max(x, window.innerWidth - x),
-        Math.max(y, window.innerHeight - y)
-      );
-
-      const transition = doc.startViewTransition(() => {
+      // Pure GPU-composited opacity crossfade on flattened root textures (60-120fps)
+      // avoids re-rasterizing backdrop-filter glass surfaces every frame.
+      doc.startViewTransition(() => {
         flushSync(() => {
           setDarkMode((prev) => {
             const next = !prev;
@@ -72,26 +57,6 @@ export function useTheme() {
           });
         });
       });
-
-      void transition.ready
-        .then(() => {
-          document.documentElement.animate(
-            {
-              clipPath: [
-                `circle(0px at ${x}px ${y}px)`,
-                `circle(${endRadius}px at ${x}px ${y}px)`,
-              ],
-            },
-            {
-              duration: 460,
-              easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-              pseudoElement: '::view-transition-new(root)',
-            }
-          );
-        })
-        .catch(() => {
-          // ignore animation interruptions
-        });
     },
     []
   );

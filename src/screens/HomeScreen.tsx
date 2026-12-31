@@ -296,8 +296,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     <div className="animate-page-in min-h-screen pb-28">
       {/* Frosted sticky top bar */}
       <header className="glass-bar sticky top-0 z-20 border-b">
-        <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-2 px-3.5 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
             <VaultoLogo size={32} className="shrink-0" />
             <div className="min-w-0">
               <h1 className="text-lg font-extrabold tracking-tight text-text-primary leading-tight whitespace-nowrap">
@@ -314,7 +314,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="button"
               onClick={() => shiftMonth(-1)}
               aria-label="Previous month"
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron sm:h-9 sm:w-9"
             >
               <ChevronLeft className="h-4.5 w-4.5" />
             </button>
@@ -323,17 +323,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onClick={() => shiftMonth(1)}
               disabled={isCurrentMonth}
               aria-label="Next month"
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent sm:h-9 sm:w-9"
             >
               <ChevronRight className="h-4.5 w-4.5" />
             </button>
-            <div className="mx-1 h-5 w-px bg-divider" aria-hidden="true" />
+            <div className="mx-0.5 h-5 w-px bg-divider sm:mx-1" aria-hidden="true" />
             <button
               type="button"
               onClick={togglePrivacyMode}
               aria-label={privacyMode ? 'Show amounts' : 'Hide amounts'}
               title={privacyMode ? 'Show amounts' : 'Hide amounts'}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron ${
+              className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron sm:h-9 sm:w-9 ${
                 privacyMode ? 'bg-saffron-container text-saffron-dark dark:text-saffron-light' : 'text-text-secondary'
               }`}
             >
@@ -354,7 +354,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onClick={onSettings}
               aria-label="Settings"
               title="Settings"
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron sm:h-9 sm:w-9"
             >
               <Settings className="h-4.5 w-4.5" />
             </button>

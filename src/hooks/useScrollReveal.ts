@@ -52,23 +52,27 @@ export function useAnimatedNumber(
   const [value, setValue] = useState<number>(() =>
     prefersReducedMotion() ? target : 0
   );
+  const currentRef = useRef<number>(prefersReducedMotion() ? target : 0);
 
   useEffect(() => {
     if (!active) return;
     if (prefersReducedMotion()) {
+      currentRef.current = target;
       setValue(target);
       return;
     }
     let frame = 0;
     const start = performance.now();
-    const from = 0;
+    const from = currentRef.current;
 
     const tick = (now: number) => {
       const elapsed = now - start;
       const t = Math.min(elapsed / durationMs, 1);
-      // Ease out quintic for crisp deceleration
+      // Ease out quartic for crisp deceleration
       const eased = 1 - Math.pow(1 - t, 4);
-      setValue(Math.round(from + (target - from) * eased));
+      const nextVal = Math.round(from + (target - from) * eased);
+      currentRef.current = nextVal;
+      setValue(nextVal);
       if (t < 1) {
         frame = window.requestAnimationFrame(tick);
       }

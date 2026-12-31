@@ -36,6 +36,7 @@ const VaultoRouter: React.FC = () => {
 
   const [route, setRoute] = useState<AppRoute>('login');
   const [expenseReturnRoute, setExpenseReturnRoute] = useState<AppRoute>('home');
+  const [settingsReturnRoute, setSettingsReturnRoute] = useState<AppRoute>('home');
   const [draftExpense, setDraftExpense] = useState<{
     amount: string;
     note: string;
@@ -74,7 +75,13 @@ const VaultoRouter: React.FC = () => {
     if (target === 'add_expense') {
       setDraftExpense({ amount: '', note: '' });
       setEditingExpense(null);
-      setExpenseReturnRoute(route === 'family' ? 'family' : 'home');
+      setExpenseReturnRoute(
+        route === 'family' || route === 'tools' || route === 'planner' || route === 'analytics'
+          ? route
+          : 'home'
+      );
+    } else if (target === 'settings' && route !== 'settings' && route !== 'add_expense') {
+      setSettingsReturnRoute(route);
     }
     setRoute(target);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -194,6 +201,7 @@ const VaultoRouter: React.FC = () => {
             onLogSplitShare={(amount, note) => {
               setEditingExpense(null);
               setDraftExpense({ amount, note });
+              setExpenseReturnRoute('tools');
               setRoute('add_expense');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -203,7 +211,7 @@ const VaultoRouter: React.FC = () => {
       case 'settings':
         return (
           <SettingsScreen
-            onBack={() => navigate('home')}
+            onBack={() => navigate(settingsReturnRoute)}
             onOpenFamilySetup={() => navigate('family_setup')}
           />
         );
@@ -214,15 +222,14 @@ const VaultoRouter: React.FC = () => {
     <div className="bg-glass-mesh relative min-h-screen overflow-x-clip">
       <OfflineIndicator />
 
-      {/* Subtle floating ambient light orbs behind glass surfaces */}
+      {/* Lightweight GPU-friendly ambient radial glows behind glass surfaces */}
       <div
         aria-hidden="true"
-        className="animate-float-orb pointer-events-none fixed -top-24 -left-24 h-80 w-80 rounded-full bg-saffron/12 blur-3xl"
+        className="pointer-events-none fixed -top-24 -left-24 h-96 w-96 rounded-full bg-[radial-gradient(circle,rgba(255,107,0,0.14)_0%,transparent_68%)]"
       />
       <div
         aria-hidden="true"
-        className="animate-float-orb pointer-events-none fixed top-1/3 -right-28 h-96 w-96 rounded-full bg-family-blue/10 blur-3xl"
-        style={{ animationDelay: '-4s' }}
+        className="pointer-events-none fixed top-1/3 -right-28 h-[28rem] w-[28rem] rounded-full bg-[radial-gradient(circle,rgba(58,134,255,0.12)_0%,transparent_68%)]"
       />
 
       <div key={route} className="relative z-10">
