@@ -1,0 +1,396 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Warm Indian palette preserved from Theme.kt */
+  --color-saffron: #FF6B00;
+  --color-saffron-light: #FF8C3A;
+  --color-saffron-dark: #CC5500;
+  --color-saffron-container: #FFEDD8;
+  --color-deep-green: #1B8A4E;
+  --color-deep-green-container: #D4F5E5;
+  --color-cream: #FBF7F2;
+  --color-surface: #FFFBF7;
+  --color-surface-variant: #F3ECE3;
+  --color-card-bg: #FFFFFF;
+  --color-text-primary: #141527;
+  --color-text-secondary: #5E607D;
+  --color-divider: #E9E2D8;
+  --color-family-blue: #3A86FF;
+  --color-family-blue-light: #6AAEFF;
+  --color-personal-purple: #8B2FC9;
+  --color-personal-purple-light: #CE93D8;
+  --color-danger: #D32F2F;
+  --color-danger-light: #E57373;
+  --color-danger-bg: #FFEBEE;
+
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+/* ── Dark Glass Palette Overrides ────────────────────────────────────────── */
+.dark {
+  color-scheme: dark;
+  --color-cream: #0B0D18;
+  --color-surface: #121526;
+  --color-surface-variant: #1A1E34;
+  --color-card-bg: #15192D;
+  --color-text-primary: #F3F4FA;
+  --color-text-secondary: #A6AAC4;
+  --color-divider: rgba(255, 255, 255, 0.11);
+  --color-saffron-container: rgba(255, 107, 0, 0.18);
+  --color-deep-green-container: rgba(27, 138, 78, 0.22);
+  --color-danger-bg: rgba(211, 47, 47, 0.20);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-cream);
+    color: var(--color-text-primary);
+    min-height: 100%;
+    overflow-x: hidden;
+    transition: background-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+}
+
+/* ── Ambient Frosted Glass Backdrop ──────────────────────────────────────── */
+.bg-glass-mesh {
+  background-color: #F7F3EE;
+  background-image:
+    radial-gradient(at 10% 8%, rgba(255, 138, 61, 0.16) 0px, transparent 48%),
+    radial-gradient(at 88% 12%, rgba(58, 134, 255, 0.14) 0px, transparent 46%),
+    radial-gradient(at 78% 78%, rgba(139, 47, 201, 0.10) 0px, transparent 50%),
+    radial-gradient(at 18% 85%, rgba(27, 138, 78, 0.10) 0px, transparent 48%);
+  background-attachment: fixed;
+}
+
+.dark .bg-glass-mesh {
+  background-color: #090B14;
+  background-image:
+    radial-gradient(at 12% 10%, rgba(255, 107, 0, 0.15) 0px, transparent 46%),
+    radial-gradient(at 86% 12%, rgba(58, 134, 255, 0.18) 0px, transparent 48%),
+    radial-gradient(at 76% 78%, rgba(139, 47, 201, 0.16) 0px, transparent 50%),
+    radial-gradient(at 18% 86%, rgba(27, 138, 78, 0.13) 0px, transparent 46%);
+  background-attachment: fixed;
+}
+
+/* ── Frosted Glass Surfaces ──────────────────────────────────────────────── */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  box-shadow:
+    0 10px 30px -12px rgba(20, 21, 39, 0.08),
+    0 2px 6px rgba(20, 21, 39, 0.03),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.dark .glass-panel {
+  background: rgba(21, 25, 45, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow:
+    0 14px 36px -14px rgba(0, 0, 0, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.glass-panel-subtle {
+  background: rgba(255, 255, 255, 0.54);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.dark .glass-panel-subtle {
+  background: rgba(28, 33, 58, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.glass-bar {
+  background: rgba(255, 252, 248, 0.72);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-color: rgba(255, 255, 255, 0.75);
+  box-shadow:
+    0 6px 24px -10px rgba(20, 21, 39, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.dark .glass-bar {
+  background: rgba(13, 16, 30, 0.72);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 8px 28px -10px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.glass-dock {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 18px 42px -12px rgba(20, 21, 39, 0.18),
+    0 4px 12px rgba(20, 21, 39, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.dark .glass-dock {
+  background: rgba(18, 22, 40, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 20px 48px -12px rgba(0, 0, 0, 0.7),
+    0 4px 14px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+.glass-dark {
+  background: rgba(20, 21, 39, 0.88);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 14px 34px -10px rgba(20, 21, 39, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.glass-input {
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(20, 21, 39, 0.09);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark .glass-input {
+  background: rgba(14, 18, 34, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--color-text-primary);
+}
+
+.glass-input:focus {
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 3px rgba(255, 107, 0, 0.14);
+}
+
+.dark .glass-input:focus {
+  background: rgba(20, 25, 46, 0.94);
+  box-shadow: 0 0 0 3px rgba(255, 140, 58, 0.22);
+}
+
+/* Tactile hover lift (compositor-only) */
+.card-lift {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-lift:hover {
+  transform: translateY(-2px);
+}
+
+.card-lift:active {
+  transform: translateY(0px) scale(0.992);
+}
+
+/* Subtle architectural grid texture for hero fintech cards */
+.bg-card-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.bg-canvas-dots {
+  background-image: radial-gradient(rgba(20, 21, 39, 0.055) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.dark .bg-canvas-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+}
+
+/* ── Smooth Compositor Animations ────────────────────────────────────────── */
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes float-orb {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(12px, -10px, 0) scale(1.05);
+  }
+}
+
+@keyframes gentle-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+.animate-page-in {
+  animation: page-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-rise-in {
+  animation: rise-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-in {
+  animation: toast-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-modal-in {
+  animation: modal-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-float-orb {
+  animation: float-orb 9s ease-in-out infinite;
+}
+
+.animate-gentle-pulse {
+  animation: gentle-pulse 2.4s ease-in-out infinite;
+}
+
+.stagger-1 { animation-delay: 40ms; }
+.stagger-2 { animation-delay: 85ms; }
+.stagger-3 { animation-delay: 130ms; }
+.stagger-4 { animation-delay: 175ms; }
+.stagger-5 { animation-delay: 220ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-in,
+  .animate-rise-in,
+  .animate-toast-in,
+  .animate-modal-in,
+  .animate-float-orb,
+  .animate-gentle-pulse {
+    animation: none;
+  }
+  .card-lift {
+    transition: none;
+  }
+  .card-lift:hover {
+    transform: none;
+  }
+}
+
+/* Hide scrollbars cleanly for horizontal chip rows */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom sleek range slider for Monthly Spend Test */
+input[type="range"].vaulto-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(20, 21, 39, 0.10);
+  outline: none;
+}
+
+.dark input[type="range"].vaulto-slider {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+input[type="range"].vaulto-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #141527;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 2px 8px rgba(20, 21, 39, 0.25);
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark input[type="range"].vaulto-slider::-webkit-slider-thumb {
+  background: #FF8C3A;
+  border: 2.5px solid #121526;
+  box-shadow: 0 2px 10px rgba(255, 107, 0, 0.4);
+}
+
+input[type="range"].vaulto-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+}
+
+input[type="range"].vaulto-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #141527;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 2px 8px rgba(20, 21, 39, 0.25);
+  cursor: pointer;
+}
+
+.dark input[type="range"].vaulto-slider::-moz-range-thumb {
+  background: #FF8C3A;
+  border: 2.5px solid #121526;
+}

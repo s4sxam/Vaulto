@@ -1,0 +1,432 @@
+import React, { useMemo } from 'react';
+import { ArrowLeft, BarChart3, Download } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  CategoryRadialChart,
+  WeekdaySpendingChart,
+} from '../components/AnalyticsExtraCharts';
+import { AvatarBadge } from '../components/AvatarBadge';
+import { CategoryBudgetsCard } from '../components/CategoryBudgetsCard';
+import { CategoryDonutChart } from '../components/CategoryDonutChart';
+import { CategoryIconBox } from '../components/CategoryIcon';
+import { MonthComparisonCard } from '../components/MonthComparisonCard';
+import { SpendingTrendCharts } from '../components/SpendingTrendCharts';
+import { useVaulto } from '../context/VaultoContext';
+import { SpaceType } from '../types/models';
+import { BAR_COLORS } from '../utils/constants';
+import { downloadExpensesCsv } from '../utils/export';
+import {
+  formatMonthYear,
+  formatRupees,
+  getDaysInMonth,
+  isCurrentRealMonth,
+} from '../utils/formatters';
+
+interface AnalyticsScreenProps {
+  onBack: () => void;
+}
+
+export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
+  const {
+    expenses,
+    totalSpent,
+    currentBudget,
+    remaining,
+    activeSpace,
+    family,
+    profile,
+    month,
+    year,
+    darkMode,
+  } = useVaulto();
+
+  const byCategory = useMemo(() => {
+    const totals = new Map<string, { amount: number; iconKey: string }>();
+    for (const e of expenses) {
+      const prev = totals.get(e.categoryName);
+      totals.set(e.categoryName, {
+        amount: (prev?.amount ?? 0) + e.amount,
+        iconKey: prev?.iconKey ?? e.categoryEmoji,
+      });
+    }
+    return Array.from(totals.entries())
+      .map(([name, info]) => ({
+        name,
+        amount: info.amount,
+        iconKey: info.iconKey,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [expenses]);
+
+  const byMember = useMemo(() => {
+    const totals = new Map<string, { amount: number; avatarKey: string }>();
+    for (const e of expenses) {
+      const prev = totals.get(e.userName);
+      totals.set(e.userName, {
+        amount: (prev?.amount ?? 0) + e.amount,
+        avatarKey: prev?.avatarKey ?? e.userEmoji,
+      });
+    }
+    return Array.from(totals.entries())
+      .map(([name, info]) => ({
+        name,
+        amount: info.amount,
+        avatarKey: info.avatarKey,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [expenses]);
+
+  const byDay = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const e of expenses) {
+      const day = new Date(e.date).getDate();
+      map.set(day, (map.get(day) ?? 0) + e.amount);
+    }
+    return map;
+  }, [expenses]);
+
+  const daysInMonth = getDaysInMonth(month, year);
+  const lastDay = isCurrentRealMonth(month, year)
+    ? new Date().getDate()
+    : daysInMonth;
+
+  const monthLabel = formatMonthYear(month, year);
+  const projectedMonthSpend = useMemo(() => {
+    if (totalSpent <= 0 || lastDay <= 0) return 0;
+    return Math.round((totalSpent / lastDay) * daysInMonth);
+  }, [totalSpent, lastDay, daysInMonth]);
+
+  return (
+    <div className="animate-page-in min-h-screen pb-28">
+      <header className="glass-bar sticky top-0 z-20 border-b">
+        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back"
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-text-primary transition-colors hover:bg-white/60 focus-visible:outline-2 focus-visible:outline-saffron sm:hidden"
+            >
+              <ArrowLeft className="h-4.5 w-4.5" />
+            </button>
+            <div>
+              <h1 className="text-lg font-bold text-text-primary leading-tight">
+                Analytics
+              </h1>
+              <p className="text-xs font-medium text-text-secondary">
+                {activeSpace === SpaceType.FAMILY
+                  ? family?.name || 'Family'
+                  : profile?.name || 'Personal'}{' '}
+                · {monthLabel}
+              </p>
+            </div>
+          </div>
+          {expenses.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                downloadExpensesCsv({
+                  expenses,
+                  spaceType: activeSpace,
+                  spaceLabel:
+                    activeSpace === SpaceType.FAMILY
+                      ? family?.name || 'Family'
+                      : profile?.name || 'Personal',
+                  month,
+                  year,
+                })
+              }
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-divider bg-card-bg px-3 text-xs font-bold text-text-primary transition-colors hover:bg-surface-variant whitespace-nowrap"
+            >
+              <Download size={14} />
+              <span>Export CSV</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-5 sm:px-6">
+        {/* Summary strip */}
+        <section className="glass-panel animate-rise-in grid grid-cols-2 gap-3 rounded-[24px] p-5 sm:grid-cols-4">
+          <SummaryCol
+            label="Budget"
+            value={formatRupees(currentBudget)}
+            colorClass="text-saffron"
+          />
+          <SummaryCol
+            label="Spent"
+            value={formatRupees(totalSpent)}
+            colorClass="text-danger"
+          />
+          <SummaryCol
+            label="Remaining"
+            value={formatRupees(remaining)}
+            colorClass={remaining >= 0 ? 'text-deep-green' : 'text-danger'}
+          />
+          <SummaryCol
+            label="Projected"
+            value={formatRupees(projectedMonthSpend)}
+            colorClass={
+              currentBudget > 0 && projectedMonthSpend > currentBudget
+                ? 'text-danger'
+                : 'text-text-primary'
+            }
+          />
+        </section>
+
+        {byCategory.length === 0 ? (
+          <div className="glass-panel flex flex-col items-center justify-center rounded-[24px] py-16 text-center">
+            <span
+              className="flex h-12 w-12 items-center justify-center rounded-2xl bg-saffron-container text-saffron"
+              aria-hidden="true"
+            >
+              <BarChart3 size={24} strokeWidth={2} />
+            </span>
+            <p className="mt-3 text-base font-bold text-text-primary">
+              No analytics data yet
+            </p>
+            <p className="mt-1 text-sm text-text-secondary">
+              Add an expense to unlock spending charts and pace insights.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Month-over-Month Comparison */}
+            <MonthComparisonCard />
+
+            {/* Interactive charts grid */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <CategoryDonutChart data={byCategory} totalSpent={totalSpent} />
+              <SpendingTrendCharts
+                byDay={byDay}
+                lastDay={lastDay}
+                budget={currentBudget}
+                monthLabel={monthLabel}
+              />
+            </div>
+
+            {/* Additional interactive charts grid */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <WeekdaySpendingChart expenses={expenses} />
+              <CategoryRadialChart data={byCategory} totalSpent={totalSpent} />
+            </div>
+
+            {/* Category Budgets & Alerts */}
+            <CategoryBudgetsCard />
+
+            {/* Category breakdown */}
+            <section className="glass-panel flex flex-col gap-3.5 rounded-[24px] p-5">
+              <h2 className="text-base font-bold text-text-primary">
+                Spending by Category
+              </h2>
+
+              {totalSpent > 0 && (
+                <div className="flex h-3.5 w-full overflow-hidden rounded-full">
+                  {byCategory.map((item, i) => (
+                    <div
+                      key={item.name}
+                      style={{
+                        width: `${(item.amount / totalSpent) * 100}%`,
+                        backgroundColor: BAR_COLORS[i % BAR_COLORS.length],
+                      }}
+                      title={`${item.name}: ${formatRupees(item.amount)}`}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-3.5 pt-1">
+                {byCategory.map((item, i) => {
+                  const color = BAR_COLORS[i % BAR_COLORS.length];
+                  return (
+                    <BreakdownRow
+                      key={item.name}
+                      icon={
+                        <CategoryIconBox
+                          iconKey={item.iconKey}
+                          name={item.name}
+                          size="sm"
+                          colorHex={color}
+                        />
+                      }
+                      name={item.name}
+                      amount={item.amount}
+                      percent={
+                        totalSpent > 0
+                          ? Math.round((item.amount / totalSpent) * 100)
+                          : 0
+                      }
+                      total={totalSpent}
+                      color={color}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Member breakdown (family only, > 1 member) */}
+            {activeSpace === SpaceType.FAMILY && byMember.length > 1 && (
+              <section className="glass-panel flex flex-col gap-4 rounded-[24px] p-5">
+                <h2 className="text-base font-bold text-text-primary">
+                  Spending by Member
+                </h2>
+
+                <div className="h-44 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={byMember}
+                      layout="vertical"
+                      margin={{ top: 4, right: 16, left: 8, bottom: 4 }}
+                    >
+                      <XAxis
+                        type="number"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fontSize: 10, fill: darkMode ? '#A6AAC4' : '#6B6B8A' }}
+                        tickFormatter={(v) =>
+                          v >= 1000 ? `₹${Math.round(v / 1000)}k` : `₹${v}`
+                        }
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={96}
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{
+                          fontSize: 12,
+                          fill: darkMode ? '#F3F4FA' : '#1A1A2E',
+                          fontWeight: 600,
+                        }}
+                      />
+                      <Tooltip
+                        formatter={(value) => [
+                          formatRupees(Number(value ?? 0)),
+                          'Spent',
+                        ]}
+                        contentStyle={{
+                          backgroundColor: '#1A1A2E',
+                          border: 'none',
+                          borderRadius: '10px',
+                          padding: '6px 10px',
+                          fontSize: '12px',
+                          color: '#FFFFFF',
+                        }}
+                        itemStyle={{ color: '#FFFFFF', fontWeight: 700 }}
+                      />
+                      <Bar dataKey="amount" radius={[0, 8, 8, 0]} maxBarSize={26}>
+                        {byMember.map((entry, idx) => (
+                          <Cell
+                            key={entry.name}
+                            fill={BAR_COLORS[idx % BAR_COLORS.length]}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  {byMember.map((item, i) => (
+                    <BreakdownRow
+                      key={item.name}
+                      icon={
+                        <AvatarBadge
+                          avatarKey={item.avatarKey}
+                          name={item.name}
+                          size="sm"
+                          variant="initials"
+                        />
+                      }
+                      name={item.name}
+                      amount={item.amount}
+                      percent={
+                        totalSpent > 0
+                          ? Math.round((item.amount / totalSpent) * 100)
+                          : 0
+                      }
+                      total={totalSpent}
+                      color={BAR_COLORS[i % BAR_COLORS.length]}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+};
+
+interface SummaryColProps {
+  label: string;
+  value: string;
+  colorClass: string;
+}
+
+const SummaryCol: React.FC<SummaryColProps> = ({ label, value, colorClass }) => (
+  <div className="flex flex-col items-start sm:items-center sm:text-center">
+    <span className="text-xs font-medium text-text-secondary">{label}</span>
+    <span className={`mt-0.5 text-lg font-extrabold tabular-nums ${colorClass}`}>
+      {value}
+    </span>
+  </div>
+);
+
+interface BreakdownRowProps {
+  icon: React.ReactNode;
+  name: string;
+  amount: number;
+  percent: number;
+  total: number;
+  color: string;
+}
+
+const BreakdownRow: React.FC<BreakdownRowProps> = ({
+  icon,
+  name,
+  amount,
+  percent,
+  total,
+  color,
+}) => {
+  const widthPct = total > 0 ? Math.min((amount / total) * 100, 100) : 0;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {icon}
+          <span className="truncate text-sm font-medium text-text-primary">
+            {name}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 tabular-nums">
+          <span className="text-xs font-semibold text-text-secondary">
+            {percent}%
+          </span>
+          <span className="text-sm font-bold text-text-primary">
+            {formatRupees(amount)}
+          </span>
+        </div>
+      </div>
+      <div
+        className="h-1.5 w-full overflow-hidden rounded-full"
+        style={{ backgroundColor: `${color}20` }}
+      >
+        <div
+          className="h-full rounded-full transition-all duration-500 ease-out"
+          style={{ width: `${widthPct}%`, backgroundColor: color }}
+        />
+      </div>
+    </div>
+  );
+};

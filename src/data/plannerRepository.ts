@@ -1,0 +1,291 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  Unsubscribe,
+  updateDoc,
+} from 'firebase/firestore';
+import { db } from '../firebase/config';
+import { handleFirestoreError, OperationType } from '../firebase/errors';
+import {
+  FuturePlan,
+  PlanPriority,
+  Reminder,
+  ReminderFrequency,
+} from '../types/models';
+import { generateId } from '../utils/formatters';
+
+function toEpochMs(value: unknown): number {
+  if (value instanceof Timestamp) return value.toMillis();
+  if (typeof value === 'number') return value;
+  return Date.now();
+}
+
+function clampStr(value: string, max: number): string {
+  return value.trim().slice(0, max);
+}
+
+function mapReminder(id: string, data: Record<string, unknown>): Reminder {
+  const freq = data.frequency;
+  const validFreq: ReminderFrequency =
+    freq === 'WEEKLY' || freq === 'ONCE' ? freq : 'MONTHLY';
+  return {
+    id: typeof data.id === 'string' ? data.id : id,
+    title: typeof data.title === 'string' ? data.title : 'Bill',
+    amount: typeof data.amount === 'number' ? data.amount : 0,
+    dueDay:
+      typeof data.dueDay === 'number'
+        ? Math.min(Math.max(Math.round(data.dueDay), 1), 31)
+        : 1,
+    frequency: validFreq,
+    categoryName:
+      typeof data.categoryName === 'string' ? data.categoryName : 'Bills',
+    categoryEmoji:
+      typeof data.categoryEmoji === 'string' ? data.categoryEmoji : 'icon:bolt',
+    note: typeof data.note === 'string' ? data.note : '',
+    lastPaidMonth:
+      typeof data.lastPaidMonth === 'string' ? data.lastPaidMonth : '',
+    createdAt: toEpochMs(data.createdAt),
+  };
+}
+
+function mapPlan(id: string, data: Record<string, unknown>): FuturePlan {
+  const prio = data.priority;
+  const validPrio: PlanPriority =
+    prio === 'HIGH' || prio === 'LOW' ? prio : 'MEDIUM';
+  return {
+    id: typeof data.id === 'string' ? data.id : id,
+    title: typeof data.title === 'string' ? data.title : 'Goal',
+    targetAmount:
+      typeof data.targetAmount === 'number' ? data.targetAmount : 0,
+    savedAmount: typeof data.savedAmount === 'number' ? data.savedAmount : 0,
+    monthlySave: typeof data.monthlySave === 'number' ? data.monthlySave : 0,
+    priority: validPrio,
+    targetDate: typeof data.targetDate === 'string' ? data.targetDate : '',
+    categoryName:
+      typeof data.categoryName === 'string' ? data.categoryName : 'Shopping',
+    categoryEmoji:
+      typeof data.categoryEmoji === 'string'
+        ? data.categoryEmoji
+        : 'icon:shopping',
+    note: typeof data.note === 'string' ? data.note : '',
+    purchased: Boolean(data.purchased),
+    createdAt: toEpochMs(data.createdAt),
+  };
+}
+
+export const plannerRepository = {
+  // ─── REMINDERS ─────────────────────────────────────────────────────────────
+
+  subscribeReminders(
+    uid: string,
+    onData: (reminders: Reminder[]) => void
+  ): Unsubscribe {
+    const path = `users/${uid}/reminders`;
+    const q = query(collection(db, 'users', uid, 'reminders'), limit(100));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapReminder(d.id, d.data()))
+          .sort((a, b) => a.dueDay - b.dueDay);
+        onData(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    );
+  },
+
+  async addReminder(
+    uid: string,
+    input: {
+      title: string;
+      amount: number;
+      dueDay: number;
+      frequency: ReminderFrequency;
+      categoryName: string;
+      categoryEmoji: string;
+      note: string;
+    }
+  ): Promise<void> {
+    const id = generateId();
+    const path = `users/${uid}/reminders/${id}`;
+    const safeAmount = Math.min(Math.max(Number(input.amount), 1), 10_000_000);
+    const safeDay = Math.min(Math.max(Math.round(Number(input.dueDay)), 1), 31);
+    const payload = {
+      id,
+      title: clampStr(input.title, 40) || 'Bill Reminder',
+      amount: safeAmount,
+      dueDay: safeDay,
+      frequency: input.frequency,
+      categoryName: clampStr(input.categoryName, 30) || 'Bills',
+      categoryEmoji: clampStr(input.categoryEmoji, 16) || 'icon:bolt',
+      note: clampStr(input.note, 100),
+      lastPaidMonth: '',
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'users', uid, 'reminders', id), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  },
+
+  async setReminderPaidMonth(
+    uid: string,
+    reminderId: string,
+    monthKey: string
+  ): Promise<void> {
+    const path = `users/${uid}/reminders/${reminderId}`;
+    const validKey = /^(([1-9]|1[0-2])-[0-9]{4})?$/.test(monthKey)
+      ? monthKey
+      : '';
+    try {
+      await updateDoc(doc(db, 'users', uid, 'reminders', reminderId), {
+        lastPaidMonth: validKey,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async deleteReminder(uid: string, reminderId: string): Promise<void> {
+    const path = `users/${uid}/reminders/${reminderId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'reminders', reminderId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
+
+  // ─── FUTURE BUY PLANS ──────────────────────────────────────────────────────
+
+  subscribePlans(
+    uid: string,
+    onData: (plans: FuturePlan[]) => void
+  ): Unsubscribe {
+    const path = `users/${uid}/plans`;
+    const q = query(collection(db, 'users', uid, 'plans'), limit(100));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapPlan(d.id, d.data()))
+          .sort((a, b) => {
+            if (a.purchased !== b.purchased) return a.purchased ? 1 : -1;
+            const rank = { HIGH: 0, MEDIUM: 1, LOW: 2 };
+            if (rank[a.priority] !== rank[b.priority]) {
+              return rank[a.priority] - rank[b.priority];
+            }
+            return b.createdAt - a.createdAt;
+          });
+        onData(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    );
+  },
+
+  async addPlan(
+    uid: string,
+    input: {
+      title: string;
+      targetAmount: number;
+      savedAmount: number;
+      monthlySave: number;
+      priority: PlanPriority;
+      targetDate: string;
+      categoryName: string;
+      categoryEmoji: string;
+      note: string;
+    }
+  ): Promise<void> {
+    const id = generateId();
+    const path = `users/${uid}/plans/${id}`;
+    const safeTarget = Math.min(
+      Math.max(Number(input.targetAmount), 1),
+      100_000_000
+    );
+    const safeSaved = Math.min(
+      Math.max(Number(input.savedAmount) || 0, 0),
+      100_000_000
+    );
+    const safeMonthly = Math.min(
+      Math.max(Number(input.monthlySave) || 0, 0),
+      10_000_000
+    );
+    const safeDate = /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.targetDate)
+      ? input.targetDate
+      : '';
+    const payload = {
+      id,
+      title: clampStr(input.title, 40) || 'Future Purchase',
+      targetAmount: safeTarget,
+      savedAmount: safeSaved,
+      monthlySave: safeMonthly,
+      priority: input.priority,
+      targetDate: safeDate,
+      categoryName: clampStr(input.categoryName, 30) || 'Shopping',
+      categoryEmoji: clampStr(input.categoryEmoji, 16) || 'icon:shopping',
+      note: clampStr(input.note, 100),
+      purchased: false,
+      createdAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'users', uid, 'plans', id), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  },
+
+  async updatePlanSaved(
+    uid: string,
+    planId: string,
+    savedAmount: number
+  ): Promise<void> {
+    const path = `users/${uid}/plans/${planId}`;
+    const safeSaved = Math.min(Math.max(Number(savedAmount) || 0, 0), 100_000_000);
+    try {
+      await updateDoc(doc(db, 'users', uid, 'plans', planId), {
+        savedAmount: safeSaved,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async markPlanPurchased(
+    uid: string,
+    planId: string,
+    purchased: boolean,
+    savedAmount?: number
+  ): Promise<void> {
+    const path = `users/${uid}/plans/${planId}`;
+    const patch: { purchased: boolean; savedAmount?: number } = { purchased };
+    if (typeof savedAmount === 'number') {
+      patch.savedAmount = Math.min(Math.max(savedAmount, 0), 100_000_000);
+    }
+    try {
+      await updateDoc(doc(db, 'users', uid, 'plans', planId), patch);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async deletePlan(uid: string, planId: string): Promise<void> {
+    const path = `users/${uid}/plans/${planId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'plans', planId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
+};

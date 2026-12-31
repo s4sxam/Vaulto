@@ -1,0 +1,519 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with avatar emoji and optional shared family ID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name from Google profile."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Private user email address (owner-read only)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional Google profile photo URL."
+        },
+        "familyId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$",
+          "description": "Active shared family group ID, or empty string."
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Selected avatar emoji."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned profile creation timestamp."
+        }
+      },
+      "required": ["uid", "name", "email", "photoUrl", "familyId", "emoji", "createdAt"]
+    },
+    "FamilyGroup": {
+      "title": "FamilyGroup",
+      "description": "Shared family group holding monthly budget and bounded member UID list.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Family group UUID matching document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Family display name."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Creator Firebase Auth UID."
+        },
+        "members": {
+          "type": "array",
+          "description": "Bounded list (max 20) of member UIDs."
+        },
+        "monthlyBudget": {
+          "type": "number",
+          "description": "Monthly shared budget in INR (greater than 0, max 10000000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp."
+        },
+        "memberProfiles": {
+          "type": "object",
+          "description": "Optional map of member UID to { name, emoji } snapshot (max 20 entries)."
+        }
+      },
+      "required": ["id", "name", "createdBy", "members", "monthlyBudget", "createdAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "User-defined custom expense category.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Category ID matching document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Category name."
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Category emoji icon."
+        },
+        "colorHex": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "maxLength": 7,
+          "description": "Hex accent color."
+        },
+        "isDefault": {
+          "type": "boolean",
+          "description": "Always false for user-created custom categories."
+        }
+      },
+      "required": ["id", "name", "emoji", "colorHex", "isDefault"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Personal monthly budget document keyed as {uid}_{month}_{year}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Composite key {uid}_{month}_{year}."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owning user UID."
+        },
+        "spaceType": {
+          "type": "string",
+          "enum": ["PERSONAL"],
+          "description": "Budget space type (always PERSONAL)."
+        },
+        "month": {
+          "type": "number",
+          "description": "Month number 1..12."
+        },
+        "year": {
+          "type": "number",
+          "description": "Four-digit year 2000..2100."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Monthly budget amount in INR (> 0, <= 10000000)."
+        }
+      },
+      "required": ["id", "ownerId", "spaceType", "month", "year", "amount"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Expense record belonging to either a user's personal space or a shared family space (editable by owner).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Expense UUID matching document ID."
+        },
+        "spaceType": {
+          "type": "string",
+          "enum": ["PERSONAL", "FAMILY"],
+          "description": "Whether this expense is private or shared with family."
+        },
+        "familyId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$",
+          "description": "Family ID when spaceType is FAMILY, otherwise empty string."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Author Firebase Auth UID."
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name snapshot of the author."
+        },
+        "userEmoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Avatar emoji snapshot of the author."
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Category ID."
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Category name snapshot."
+        },
+        "categoryEmoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Category emoji snapshot."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Expense amount in INR (> 0, <= 999999)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional note."
+        },
+        "month": {
+          "type": "number",
+          "description": "Month number 1..12."
+        },
+        "year": {
+          "type": "number",
+          "description": "Four-digit year 2000..2100."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp."
+        },
+        "spentAt": {
+          "type": "number",
+          "description": "Optional user-selected expense date in epoch milliseconds."
+        }
+      },
+      "required": [
+        "id",
+        "spaceType",
+        "familyId",
+        "userId",
+        "userName",
+        "userEmoji",
+        "categoryId",
+        "categoryName",
+        "categoryEmoji",
+        "amount",
+        "note",
+        "month",
+        "year",
+        "createdAt"
+      ]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "User-scoped bill, EMI, subscription, or custom payment reminder.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Reminder UUID matching document ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Reminder title."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Payment amount in INR (> 0, <= 10000000)."
+        },
+        "dueDay": {
+          "type": "number",
+          "description": "Day of month 1..31."
+        },
+        "frequency": {
+          "type": "string",
+          "enum": ["MONTHLY", "WEEKLY", "ONCE"],
+          "description": "Recurrence frequency."
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Category label."
+        },
+        "categoryEmoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Category icon key."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional note."
+        },
+        "lastPaidMonth": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(([1-9]|1[0-2])-[0-9]{4})?$",
+          "description": "Month-year string (M-YYYY) when last marked paid, or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "amount",
+        "dueDay",
+        "frequency",
+        "categoryName",
+        "categoryEmoji",
+        "note",
+        "lastPaidMonth",
+        "createdAt"
+      ]
+    },
+    "FuturePlan": {
+      "title": "FuturePlan",
+      "description": "User-scoped planned future purchase or savings goal.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Plan UUID matching document ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Planned purchase title."
+        },
+        "targetAmount": {
+          "type": "number",
+          "description": "Target price in INR (> 0, <= 100000000)."
+        },
+        "savedAmount": {
+          "type": "number",
+          "description": "Amount already saved in INR (>= 0, <= 100000000)."
+        },
+        "monthlySave": {
+          "type": "number",
+          "description": "Planned monthly contribution in INR (>= 0, <= 10000000)."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["HIGH", "MEDIUM", "LOW"],
+          "description": "Purchase priority."
+        },
+        "targetDate": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^([0-9]{4}-(0[1-9]|1[0-2]))?$",
+          "description": "Optional target month (YYYY-MM)."
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Category label."
+        },
+        "categoryEmoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Category icon key."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional note."
+        },
+        "purchased": {
+          "type": "boolean",
+          "description": "Whether the planned item has been purchased."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "targetAmount",
+        "savedAmount",
+        "monthlySave",
+        "priority",
+        "targetDate",
+        "categoryName",
+        "categoryEmoji",
+        "note",
+        "purchased",
+        "createdAt"
+      ]
+    },
+    "Income": {
+      "title": "Income",
+      "description": "User-scoped income entry for net cashflow tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "amount": { "type": "number", "description": "Income amount in INR (> 0, <= 100000000)." },
+        "source": { "type": "string", "enum": ["SALARY", "FREELANCE", "BUSINESS", "REFUND", "GIFT", "OTHER"] },
+        "month": { "type": "number" },
+        "year": { "type": "number" },
+        "receivedAt": { "type": "number", "description": "Epoch ms when received." },
+        "note": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "amount", "source", "month", "year", "receivedAt", "note", "createdAt"]
+    },
+    "CategoryBudget": {
+      "title": "CategoryBudget",
+      "description": "User-scoped per-category monthly spending cap.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "limit": { "type": "number", "description": "Monthly limit in INR (> 0, <= 10000000)." }
+      },
+      "required": ["id", "categoryName", "limit"]
+    },
+    "SplitRecord": {
+      "title": "SplitRecord",
+      "description": "User-scoped split-bill record tracking who owes who and settlement status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "totalAmount": { "type": "number" },
+        "paidBy": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "participants": { "type": "array", "description": "List of { name, share, settled } entries (max 20)." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "totalAmount", "paidBy", "participants", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents (owner-only access; contains email PII)."
+    },
+    "/users/{userId}/categories/{catId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "User-specific custom categories subcollection (owner-only access)."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "User-specific bill and payment reminders subcollection (owner-only access)."
+    },
+    "/users/{userId}/plans/{planId}": {
+      "schema": { "$ref": "#/entities/FuturePlan" },
+      "description": "User-specific future purchase plans subcollection (owner-only access)."
+    },
+    "/users/{userId}/incomes/{incomeId}": {
+      "schema": { "$ref": "#/entities/Income" },
+      "description": "User-specific income records subcollection (owner-only access)."
+    },
+    "/users/{userId}/categoryBudgets/{catBudgetId}": {
+      "schema": { "$ref": "#/entities/CategoryBudget" },
+      "description": "User-specific per-category monthly spending caps (owner-only access)."
+    },
+    "/users/{userId}/splits/{splitId}": {
+      "schema": { "$ref": "#/entities/SplitRecord" },
+      "description": "User-specific split-bill history and settlements (owner-only access)."
+    },
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/FamilyGroup" },
+      "description": "Shared family group documents with bounded members array (max 20)."
+    },
+    "/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/Budget" },
+      "description": "Personal monthly budget documents keyed by {uid}_{month}_{year}."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Personal and shared family expense records (owner-editable)."
+    }
+  }
+}
