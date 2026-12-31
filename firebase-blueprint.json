@@ -256,6 +256,11 @@
         "spentAt": {
           "type": "number",
           "description": "Optional user-selected expense date in epoch milliseconds."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["UPI", "CASH", "CARD", "BANK"],
+          "description": "Optional payment method used for the expense."
         }
       },
       "required": [

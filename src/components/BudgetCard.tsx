@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Check, Pencil, X } from 'lucide-react';
 import { SpaceType } from '../types/models';
 import { formatRupees } from '../utils/formatters';
 import { AvatarBadge } from './AvatarBadge';
@@ -11,6 +12,8 @@ interface BudgetCardProps {
   budget: number;
   spent: number;
   remaining: number;
+  rolloverAmount?: number;
+  onUpdateBudget?: (amount: number) => Promise<void> | void;
 }
 
 export const BudgetCard: React.FC<BudgetCardProps> = ({
@@ -20,7 +23,13 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
   budget,
   spent,
   remaining,
+  rolloverAmount = 0,
+  onUpdateBudget,
 }) => {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+
   const over = remaining < 0;
   const rawRatio = budget > 0 ? spent / budget : 0;
   const progress = Math.min(Math.max(rawRatio, 0), 1);
@@ -30,6 +39,24 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
     : spaceType === SpaceType.FAMILY
     ? 'bg-gradient-to-br from-[#161E3A] via-[#1D4ED8] to-[#3A86FF]'
     : 'bg-gradient-to-br from-[#1E142E] via-[#6B21A8] to-[#9C27B0]';
+
+  const openEditor = () => {
+    setDraft(budget > 0 ? String(Math.round(budget)) : '');
+    setEditing(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(draft);
+    if (!onUpdateBudget || !num || num <= 0) return;
+    setSaving(true);
+    try {
+      await onUpdateBudget(Math.min(num, 10_000_000));
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <section
@@ -73,22 +100,86 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
             </div>
           </div>
 
-          <span className="shrink-0 rounded-xl bg-white/14 px-3 py-1.5 text-xs font-semibold tabular-nums text-white ring-1 ring-white/20 whitespace-nowrap backdrop-blur-xs">
-            {budget > 0 ? `Limit ${formatRupees(budget)}` : 'No limit set'}
-          </span>
+          {onUpdateBudget ? (
+            <button
+              type="button"
+              onClick={openEditor}
+              title="Edit monthly budget limit"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white/14 px-3 py-1.5 text-xs font-semibold tabular-nums text-white ring-1 ring-white/20 whitespace-nowrap backdrop-blur-xs transition-colors hover:bg-white/24"
+            >
+              <span className={budget > 0 ? 'privacy-amt' : ''}>
+                {budget > 0 ? `Limit ${formatRupees(budget)}` : 'Set Limit'}
+              </span>
+              <Pencil size={11} strokeWidth={2.4} aria-hidden="true" />
+            </button>
+          ) : (
+            <span className="privacy-amt shrink-0 rounded-xl bg-white/14 px-3 py-1.5 text-xs font-semibold tabular-nums text-white ring-1 ring-white/20 whitespace-nowrap backdrop-blur-xs">
+              {budget > 0 ? `Limit ${formatRupees(budget)}` : 'No limit set'}
+            </span>
+          )}
         </div>
+
+        {editing && (
+          <form
+            onSubmit={handleSave}
+            className="mt-4 flex items-center gap-2 rounded-2xl bg-black/25 p-2 ring-1 ring-white/20 backdrop-blur-sm"
+          >
+            <span className="pl-2 text-sm font-bold text-white/80">₹</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              autoFocus
+              value={draft}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === '' || (/^\d+$/.test(v) && v.length <= 7)) {
+                  setDraft(v);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setEditing(false);
+              }}
+              placeholder="Monthly limit"
+              aria-label="New monthly budget limit"
+              className="h-9 min-w-0 flex-1 rounded-xl bg-white/15 px-3 text-sm font-bold tabular-nums text-white placeholder:text-white/55 outline-none focus:bg-white/22"
+            />
+            <button
+              type="submit"
+              disabled={saving || !Number(draft)}
+              aria-label="Save budget"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#141527] transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              <Check size={15} strokeWidth={2.6} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              aria-label="Cancel"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25"
+            >
+              <X size={15} />
+            </button>
+          </form>
+        )}
 
         <div className="mt-6 flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-3xl font-extrabold tracking-tight tabular-nums leading-tight text-white sm:text-[40px]">
+            <p className="privacy-amt text-3xl font-extrabold tracking-tight tabular-nums leading-tight text-white sm:text-[40px]">
               {over ? `Over by ${formatRupees(-remaining)}` : formatRupees(remaining)}
             </p>
-            <p className="mt-1 text-sm text-white/80">
-              {budget > 0
-                ? over
-                  ? 'above monthly budget limit'
-                  : 'remaining this month'
-                : 'spent so far this month'}
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-white/80">
+              <span>
+                {budget > 0
+                  ? over
+                    ? 'above monthly budget limit'
+                    : 'remaining this month'
+                  : 'spent so far this month'}
+              </span>
+              {rolloverAmount > 0 && (
+                <span className="privacy-amt rounded-md bg-white/18 px-1.5 py-0.5 text-[10px] font-bold text-white ring-1 ring-white/20">
+                  +{formatRupees(rolloverAmount)} rollover
+                </span>
+              )}
             </p>
           </div>
 
@@ -118,12 +209,12 @@ export const BudgetCard: React.FC<BudgetCardProps> = ({
                 />
               </div>
               <div className="mt-2.5 flex items-center justify-between text-xs font-semibold tabular-nums text-white/88">
-                <span>Spent {formatRupees(spent)}</span>
+                <span className="privacy-amt">Spent {formatRupees(spent)}</span>
                 <span>{Math.round(rawRatio * 100)}% used</span>
               </div>
             </>
           ) : (
-            <p className="text-xs font-semibold tabular-nums text-white/88">
+            <p className="privacy-amt text-xs font-semibold tabular-nums text-white/88">
               Total spent {formatRupees(spent)}
             </p>
           )}

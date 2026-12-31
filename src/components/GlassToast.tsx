@@ -28,15 +28,28 @@ export const GlassToast: React.FC<GlassToastProps> = ({ toast, onDismiss }) => {
     <div
       role="status"
       aria-live="polite"
-      className="animate-toast-in glass-dock fixed top-4 left-1/2 z-50 flex max-w-[92vw] items-center gap-2.5 rounded-2xl py-2.5 pr-2 pl-3.5 text-sm font-semibold text-text-primary"
+      className="animate-toast-in glass-dock fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-50 flex max-w-[92vw] items-center gap-2.5 rounded-2xl py-2.5 pr-2 pl-3.5 text-sm font-semibold text-text-primary"
     >
       <Icon size={17} strokeWidth={2.2} className={`shrink-0 ${colorClass}`} aria-hidden="true" />
       <span className="truncate">{toast.text}</span>
+      {toast.actionLabel && toast.onAction && (
+        <button
+          type="button"
+          onClick={() => {
+            const fn = toast.onAction;
+            onDismiss();
+            fn?.();
+          }}
+          className="ml-1 shrink-0 rounded-xl bg-saffron px-2.5 py-1 text-xs font-bold text-white transition-colors hover:bg-saffron-dark"
+        >
+          {toast.actionLabel}
+        </button>
+      )}
       <button
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss notification"
-        className="ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-black/5 hover:text-text-primary"
+        className="ml-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-black/5 hover:text-text-primary dark:hover:bg-white/10"
       >
         <X size={14} />
       </button>

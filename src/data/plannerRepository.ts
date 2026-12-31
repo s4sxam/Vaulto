@@ -156,6 +156,37 @@ export const plannerRepository = {
     }
   },
 
+  async updateReminder(
+    uid: string,
+    reminderId: string,
+    input: {
+      title: string;
+      amount: number;
+      dueDay: number;
+      frequency: ReminderFrequency;
+      categoryName: string;
+      categoryEmoji: string;
+      note: string;
+    }
+  ): Promise<void> {
+    const path = `users/${uid}/reminders/${reminderId}`;
+    const safeAmount = Math.min(Math.max(Number(input.amount), 1), 10_000_000);
+    const safeDay = Math.min(Math.max(Math.round(Number(input.dueDay)), 1), 31);
+    try {
+      await updateDoc(doc(db, 'users', uid, 'reminders', reminderId), {
+        title: clampStr(input.title, 40) || 'Bill Reminder',
+        amount: safeAmount,
+        dueDay: safeDay,
+        frequency: input.frequency,
+        categoryName: clampStr(input.categoryName, 30) || 'Bills',
+        categoryEmoji: clampStr(input.categoryEmoji, 16) || 'icon:bolt',
+        note: clampStr(input.note, 100),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
   async deleteReminder(uid: string, reminderId: string): Promise<void> {
     const path = `users/${uid}/reminders/${reminderId}`;
     try {
@@ -275,6 +306,54 @@ export const plannerRepository = {
     }
     try {
       await updateDoc(doc(db, 'users', uid, 'plans', planId), patch);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async updatePlan(
+    uid: string,
+    planId: string,
+    input: {
+      title: string;
+      targetAmount: number;
+      savedAmount: number;
+      monthlySave: number;
+      priority: PlanPriority;
+      targetDate: string;
+      categoryName: string;
+      categoryEmoji: string;
+      note: string;
+    }
+  ): Promise<void> {
+    const path = `users/${uid}/plans/${planId}`;
+    const safeTarget = Math.min(
+      Math.max(Number(input.targetAmount), 1),
+      100_000_000
+    );
+    const safeSaved = Math.min(
+      Math.max(Number(input.savedAmount) || 0, 0),
+      100_000_000
+    );
+    const safeMonthly = Math.min(
+      Math.max(Number(input.monthlySave) || 0, 0),
+      10_000_000
+    );
+    const safeDate = /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.targetDate)
+      ? input.targetDate
+      : '';
+    try {
+      await updateDoc(doc(db, 'users', uid, 'plans', planId), {
+        title: clampStr(input.title, 40) || 'Future Purchase',
+        targetAmount: safeTarget,
+        savedAmount: safeSaved,
+        monthlySave: safeMonthly,
+        priority: input.priority,
+        targetDate: safeDate,
+        categoryName: clampStr(input.categoryName, 30) || 'Shopping',
+        categoryEmoji: clampStr(input.categoryEmoji, 16) || 'icon:shopping',
+        note: clampStr(input.note, 100),
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }

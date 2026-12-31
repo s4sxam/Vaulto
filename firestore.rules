@@ -106,7 +106,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'spaceType', 'familyId', 'userId', 'userName', 'userEmoji',
           'categoryId', 'categoryName', 'categoryEmoji', 'amount', 'note',
-          'month', 'year', 'createdAt', 'spentAt'
+          'month', 'year', 'createdAt', 'spentAt', 'paymentMethod'
         ]) &&
         isValidId(data.id) &&
         (data.spaceType == 'PERSONAL' || data.spaceType == 'FAMILY') &&
@@ -123,7 +123,8 @@ service cloud.firestore {
         data.month is int && data.month >= 1 && data.month <= 12 &&
         data.year is int && data.year >= 2000 && data.year <= 2100 &&
         data.createdAt is timestamp &&
-        (!('spentAt' in data) || (data.spentAt is number && data.spentAt > 0 && data.spentAt <= 4102444800000));
+        (!('spentAt' in data) || (data.spentAt is number && data.spentAt > 0 && data.spentAt <= 4102444800000)) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['UPI', 'CASH', 'CARD', 'BANK']));
     }
 
     function isValidReminder(data) {
@@ -502,7 +503,7 @@ service cloud.firestore {
         incoming().familyId == existing().familyId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'categoryId', 'categoryName', 'categoryEmoji', 'amount', 'note', 'month', 'year', 'spentAt'
+          'categoryId', 'categoryName', 'categoryEmoji', 'amount', 'note', 'month', 'year', 'spentAt', 'paymentMethod'
         ]);
 
       allow delete: if isValidId(expenseId) &&

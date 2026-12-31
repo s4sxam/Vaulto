@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -7,6 +7,8 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   Moon,
   Plus,
   Receipt,
@@ -27,7 +29,8 @@ import { SpaceToggle } from '../components/SpaceToggle';
 import { SpendingSparkline } from '../components/SpendingSparkline';
 import { VaultoLogo } from '../components/VaultoLogo';
 import { useVaulto } from '../context/VaultoContext';
-import { Expense, SpaceType } from '../types/models';
+import { Expense, PaymentMethod, SpaceType } from '../types/models';
+import { PAYMENT_METHODS } from '../utils/constants';
 import {
   formatMonthYear,
   formatRupees,
@@ -46,6 +49,26 @@ interface HomeScreenProps {
 
 type SortMode = 'newest' | 'highest' | 'lowest';
 
+function getDateGroupLabel(epochMs: number): { key: string; label: string } {
+  const d = new Date(epochMs);
+  const today = new Date();
+  const yest = new Date();
+  yest.setDate(today.getDate() - 1);
+  const dKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  const tKey = `${today.getFullYear()}-${today.getMonth()}-${today.getDate()}`;
+  const yKey = `${yest.getFullYear()}-${yest.getMonth()}-${yest.getDate()}`;
+  if (dKey === tKey) return { key: dKey, label: 'Today' };
+  if (dKey === yKey) return { key: dKey, label: 'Yesterday' };
+  return {
+    key: dKey,
+    label: d.toLocaleDateString('en-IN', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    }),
+  };
+}
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onAddExpense,
   onEditExpense,
@@ -61,22 +84,64 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setSpace,
     darkMode,
     toggleDarkMode,
+    privacyMode,
+    togglePrivacyMode,
+    pendingCategoryFilter,
+    setPendingCategoryFilter,
     expenses,
     reminders,
     plans,
     totalSpent,
     remaining,
-    currentBudget,
+    effectiveBudget,
+    rolloverAmount,
     month,
     year,
     setMonth,
+    setPersonalBudget,
+    updateFamilyBudget,
+    showToast,
     dailyAverage,
     deleteExpense,
   } = useVaulto();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [methodFilter, setMethodFilter] = useState<PaymentMethod | 'ALL'>('ALL');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (pendingCategoryFilter) {
+      setCategoryFilter(pendingCategoryFilter);
+      setPendingCategoryFilter(null);
+      window.setTimeout(() => {
+        searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+    }
+  }, [pendingCategoryFilter, setPendingCategoryFilter]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        onAddExpense();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onAddExpense]);
 
   const isCurrentMonth = isCurrentRealMonth(month, year);
   const monthLabel = formatMonthYear(month, year);
@@ -85,6 +150,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const next = new Date(year, month - 1 + delta, 1);
     setMonth(next.getMonth() + 1, next.getFullYear());
     setCategoryFilter('ALL');
+    setMethodFilter('ALL');
+  };
+
+  const handleUpdateBudget = async (amount: number) => {
+    if (activeSpace === SpaceType.FAMILY && family) {
+      await updateFamilyBudget(amount);
+      showToast(`Family budget updated to ${formatRupees(amount)}`);
+    } else {
+      await setPersonalBudget(amount);
+      showToast(`Personal budget set to ${formatRupees(amount)}`);
+    }
   };
 
   const cardTitle =
@@ -139,17 +215,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return Array.from(seen.entries()).map(([name, iconKey]) => ({ name, iconKey }));
   }, [expenses]);
 
+  const availableMethods = useMemo(() => {
+    const set = new Set<PaymentMethod>();
+    for (const e of expenses) {
+      if (e.paymentMethod) set.add(e.paymentMethod);
+    }
+    return PAYMENT_METHODS.filter((m) => set.has(m.id));
+  }, [expenses]);
+
   const filteredExpenses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = expenses.filter((exp) => {
       if (categoryFilter !== 'ALL' && exp.categoryName !== categoryFilter) {
         return false;
       }
+      if (methodFilter !== 'ALL' && exp.paymentMethod !== methodFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         exp.categoryName.toLowerCase().includes(q) ||
         exp.note.toLowerCase().includes(q) ||
-        exp.userName.toLowerCase().includes(q)
+        exp.userName.toLowerCase().includes(q) ||
+        (exp.paymentMethod?.toLowerCase().includes(q) ?? false)
       );
     });
     if (sortMode === 'highest') {
@@ -159,9 +247,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       return [...list].sort((a, b) => a.amount - b.amount);
     }
     return [...list].sort((a, b) => b.date - a.date);
-  }, [expenses, categoryFilter, searchQuery, sortMode]);
+  }, [expenses, categoryFilter, methodFilter, searchQuery, sortMode]);
 
-  const hasFilters = categoryFilter !== 'ALL' || searchQuery.trim().length > 0;
+  const groupedExpenses = useMemo(() => {
+    if (sortMode !== 'newest') return null;
+    const groups: { key: string; label: string; total: number; items: Expense[] }[] = [];
+    const map = new Map<string, { key: string; label: string; total: number; items: Expense[] }>();
+    for (const exp of filteredExpenses) {
+      const g = getDateGroupLabel(exp.date);
+      let bucket = map.get(g.key);
+      if (!bucket) {
+        bucket = { key: g.key, label: g.label, total: 0, items: [] };
+        map.set(g.key, bucket);
+        groups.push(bucket);
+      }
+      bucket.total += exp.amount;
+      bucket.items.push(exp);
+    }
+    return groups;
+  }, [filteredExpenses, sortMode]);
+
+  const hasFilters =
+    categoryFilter !== 'ALL' ||
+    methodFilter !== 'ALL' ||
+    searchQuery.trim().length > 0;
   const topCatColor = topCategory
     ? resolveCategoryIcon(topCategory.iconKey, topCategory.name).color
     : '#FF6B00';
@@ -202,6 +311,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <ChevronRight className="h-4.5 w-4.5" />
             </button>
             <div className="mx-1 h-5 w-px bg-divider" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              aria-label={privacyMode ? 'Show amounts' : 'Hide amounts'}
+              title={privacyMode ? 'Show amounts' : 'Hide amounts'}
+              className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-surface-variant hover:text-text-primary focus-visible:outline-2 focus-visible:outline-saffron ${
+                privacyMode ? 'bg-saffron-container text-saffron-dark dark:text-saffron-light' : 'text-text-secondary'
+              }`}
+            >
+              {privacyMode ? (
+                <EyeOff className="h-4.5 w-4.5" />
+              ) : (
+                <Eye className="h-4.5 w-4.5" />
+              )}
+            </button>
             <button
               type="button"
               onClick={toggleDarkMode}
@@ -246,16 +370,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             spaceType={activeSpace}
             title={cardTitle}
             avatarKey={profile?.emoji}
-            budget={currentBudget}
+            budget={effectiveBudget}
             spent={totalSpent}
             remaining={remaining}
+            rolloverAmount={rolloverAmount}
+            onUpdateBudget={handleUpdateBudget}
           />
         </div>
 
         {/* Smart Budget Pace & Allowance Banner */}
         <div className="animate-rise-in stagger-2">
           <BudgetPaceBanner
-            budget={currentBudget}
+            budget={effectiveBudget}
             spent={totalSpent}
             expenses={expenses}
             month={month}
@@ -364,6 +490,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             label="Daily Avg"
             value={formatRupees(dailyAverage)}
             tint="#FF6B00"
+            blurAmount
           />
           {topCategory && (
             <div className="col-span-2 sm:col-span-1">
@@ -468,10 +595,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-text-secondary"
                 />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search by note, category, or member..."
+                  placeholder="Search note, category, method... (press /)"
                   aria-label="Search expenses"
                   className="glass-input h-10 w-full rounded-xl pl-10 pr-9 text-sm text-text-primary outline-none placeholder:text-text-secondary/65 focus:border-saffron"
                 />
@@ -487,13 +615,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 )}
               </div>
 
-              {filterCategories.length > 1 && (
+              {(filterCategories.length > 1 || availableMethods.length > 0) && (
                 <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
                   <button
                     type="button"
-                    onClick={() => setCategoryFilter('ALL')}
+                    onClick={() => {
+                      setCategoryFilter('ALL');
+                      setMethodFilter('ALL');
+                    }}
                     className={`h-8 shrink-0 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-all ${
-                      categoryFilter === 'ALL'
+                      categoryFilter === 'ALL' && methodFilter === 'ALL'
                         ? 'bg-[#141527] text-white dark:bg-saffron'
                         : 'glass-panel-subtle text-text-secondary hover:bg-surface-variant hover:text-text-primary'
                     }`}
@@ -515,6 +646,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <span>{cat.name}</span>
                     </button>
                   ))}
+                  {availableMethods.length > 0 && (
+                    <div className="mx-0.5 h-4 w-px shrink-0 bg-divider" aria-hidden="true" />
+                  )}
+                  {availableMethods.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() =>
+                        setMethodFilter((prev) => (prev === m.id ? 'ALL' : m.id))
+                      }
+                      className={`h-8 shrink-0 rounded-xl px-3 text-xs font-semibold whitespace-nowrap transition-all ${
+                        methodFilter === m.id
+                          ? 'text-white shadow-sm'
+                          : 'glass-panel-subtle text-text-secondary hover:bg-surface-variant hover:text-text-primary'
+                      }`}
+                      style={
+                        methodFilter === m.id ? { backgroundColor: m.color } : undefined
+                      }
+                    >
+                      {m.label}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -530,12 +683,42 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     onClick={() => {
                       setSearchQuery('');
                       setCategoryFilter('ALL');
+                      setMethodFilter('ALL');
                     }}
                     className="glass-panel-subtle mt-2 rounded-lg px-3 py-1.5 text-xs font-semibold text-text-primary hover:bg-surface-variant"
                   >
                     Clear filters
                   </button>
                 )}
+              </div>
+            ) : groupedExpenses ? (
+              <div className="flex flex-col gap-4">
+                {groupedExpenses.map((group) => (
+                  <div key={group.key} className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between px-1 text-xs font-bold text-text-secondary">
+                      <span>{group.label}</span>
+                      <span className="privacy-amt tabular-nums">
+                        −{formatRupees(group.total)}
+                      </span>
+                    </div>
+                    {group.items.map((exp) => (
+                      <ExpenseRow
+                        key={exp.id}
+                        iconKey={exp.categoryEmoji}
+                        category={exp.categoryName}
+                        note={exp.note}
+                        amount={exp.amount}
+                        date={exp.date}
+                        memberName={exp.userName}
+                        showMember={activeSpace === SpaceType.FAMILY}
+                        paymentMethod={exp.paymentMethod}
+                        canEdit={exp.userId === profile?.uid}
+                        onEdit={() => onEditExpense(exp)}
+                        onDelete={() => deleteExpense(exp.id)}
+                      />
+                    ))}
+                  </div>
+                ))}
               </div>
             ) : (
               <div className="flex flex-col gap-2">
@@ -549,6 +732,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     date={exp.date}
                     memberName={exp.userName}
                     showMember={activeSpace === SpaceType.FAMILY}
+                    paymentMethod={exp.paymentMethod}
                     canEdit={exp.userId === profile?.uid}
                     onEdit={() => onEditExpense(exp)}
                     onDelete={() => deleteExpense(exp.id)}

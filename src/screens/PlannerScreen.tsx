@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Pencil,
   Plus,
   ShoppingBag,
   Trash2,
@@ -14,10 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import { CategoryIconBox } from '../components/CategoryIcon';
+import { SpaceMonthControls } from '../components/SpaceMonthControls';
 import { useVaulto } from '../context/VaultoContext';
 import {
   FuturePlan,
   PlanPriority,
+  Reminder,
   ReminderFrequency,
 } from '../types/models';
 import { formatRupees } from '../utils/formatters';
@@ -49,9 +52,11 @@ export const PlannerScreen: React.FC = () => {
     remaining,
     currentBudget,
     addReminder,
+    updateReminder,
     toggleReminderPaid,
     deleteReminder,
     addPlan,
+    updatePlan,
     contributePlan,
     purchasePlan,
     deletePlan,
@@ -60,6 +65,9 @@ export const PlannerScreen: React.FC = () => {
   const [tab, setTab] = useState<PlannerTab>('reminders');
   const [showAddReminder, setShowAddReminder] = useState(false);
   const [showAddPlan, setShowAddPlan] = useState(false);
+  const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [planFilter, setPlanFilter] = useState<PlanFilter>('active');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -123,6 +131,56 @@ export const PlannerScreen: React.FC = () => {
     });
   }, [plans, planFilter]);
 
+  const resetReminderForm = () => {
+    setEditingReminderId(null);
+    setRTitle('');
+    setRAmount('');
+    setRDueDay('5');
+    setRFreq('MONTHLY');
+    setRCategory('Bills');
+    setRNote('');
+    setShowAddReminder(false);
+  };
+
+  const openEditReminder = (r: Reminder) => {
+    setEditingReminderId(r.id);
+    setRTitle(r.title);
+    setRAmount(String(r.amount));
+    setRDueDay(String(r.dueDay));
+    setRFreq(r.frequency);
+    setRCategory(r.categoryName);
+    setRNote(r.note);
+    setShowAddReminder(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const resetPlanForm = () => {
+    setEditingPlanId(null);
+    setPTitle('');
+    setPTarget('');
+    setPSaved('0');
+    setPMonthly('');
+    setPPriority('MEDIUM');
+    setPDate('');
+    setPCategory('Shopping');
+    setPNote('');
+    setShowAddPlan(false);
+  };
+
+  const openEditPlan = (p: FuturePlan) => {
+    setEditingPlanId(p.id);
+    setPTitle(p.title);
+    setPTarget(String(p.targetAmount));
+    setPSaved(String(p.savedAmount));
+    setPMonthly(p.monthlySave > 0 ? String(p.monthlySave) : '');
+    setPPriority(p.priority);
+    setPDate(p.targetDate);
+    setPCategory(p.categoryName);
+    setPNote(p.note);
+    setShowAddPlan(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleCreateReminder = async (e: React.FormEvent) => {
     e.preventDefault();
     const amt = Number(rAmount);
@@ -130,22 +188,23 @@ export const PlannerScreen: React.FC = () => {
     if (!rTitle.trim() || !amt || amt <= 0 || day < 1 || day > 31) return;
 
     const matched = categories.find((c) => c.name === rCategory);
+    const payload = {
+      title: rTitle.trim(),
+      amount: amt,
+      dueDay: day,
+      frequency: rFreq,
+      categoryName: matched?.name || rCategory,
+      categoryEmoji: matched?.emoji || 'icon:bolt',
+      note: rNote.trim(),
+    };
     setSaving(true);
     try {
-      await addReminder({
-        title: rTitle.trim(),
-        amount: amt,
-        dueDay: day,
-        frequency: rFreq,
-        categoryName: matched?.name || rCategory,
-        categoryEmoji: matched?.emoji || 'icon:bolt',
-        note: rNote.trim(),
-      });
-      setRTitle('');
-      setRAmount('');
-      setRDueDay('5');
-      setRNote('');
-      setShowAddReminder(false);
+      if (editingReminderId) {
+        await updateReminder(editingReminderId, payload);
+      } else {
+        await addReminder(payload);
+      }
+      resetReminderForm();
     } finally {
       setSaving(false);
     }
@@ -157,26 +216,25 @@ export const PlannerScreen: React.FC = () => {
     if (!pTitle.trim() || !target || target <= 0) return;
 
     const matched = categories.find((c) => c.name === pCategory);
+    const payload = {
+      title: pTitle.trim(),
+      targetAmount: target,
+      savedAmount: Number(pSaved) || 0,
+      monthlySave: Number(pMonthly) || 0,
+      priority: pPriority,
+      targetDate: pDate,
+      categoryName: matched?.name || pCategory,
+      categoryEmoji: matched?.emoji || 'icon:shopping',
+      note: pNote.trim(),
+    };
     setSaving(true);
     try {
-      await addPlan({
-        title: pTitle.trim(),
-        targetAmount: target,
-        savedAmount: Number(pSaved) || 0,
-        monthlySave: Number(pMonthly) || 0,
-        priority: pPriority,
-        targetDate: pDate,
-        categoryName: matched?.name || pCategory,
-        categoryEmoji: matched?.emoji || 'icon:shopping',
-        note: pNote.trim(),
-      });
-      setPTitle('');
-      setPTarget('');
-      setPSaved('0');
-      setPMonthly('');
-      setPDate('');
-      setPNote('');
-      setShowAddPlan(false);
+      if (editingPlanId) {
+        await updatePlan(editingPlanId, payload);
+      } else {
+        await addPlan(payload);
+      }
+      resetPlanForm();
     } finally {
       setSaving(false);
     }
@@ -222,10 +280,15 @@ export const PlannerScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              if (tab === 'reminders') setShowAddReminder((v) => !v);
-              else setShowAddPlan((v) => !v);
+              if (tab === 'reminders') {
+                if (showAddReminder) resetReminderForm();
+                else setShowAddReminder(true);
+              } else {
+                if (showAddPlan) resetPlanForm();
+                else setShowAddPlan(true);
+              }
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#141527] px-3.5 text-xs font-bold text-white transition-all hover:bg-saffron active:scale-[0.97] whitespace-nowrap"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#141527] px-3.5 text-xs font-bold text-white transition-all hover:bg-saffron active:scale-[0.97] whitespace-nowrap dark:bg-saffron dark:hover:bg-saffron-light"
           >
             {(tab === 'reminders' ? showAddReminder : showAddPlan) ? (
               <>
@@ -243,6 +306,8 @@ export const PlannerScreen: React.FC = () => {
       </header>
 
       <main className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-5 sm:px-6">
+        <SpaceMonthControls showMonth={false} showSpace />
+
         {/* Segmented Tab Switcher */}
         <div className="glass-panel flex items-center gap-1 rounded-2xl p-1.5">
           <button
@@ -250,7 +315,7 @@ export const PlannerScreen: React.FC = () => {
             onClick={() => setTab('reminders')}
             className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-bold transition-all duration-200 whitespace-nowrap ${
               tab === 'reminders'
-                ? 'bg-[#141527] text-white shadow-[0_6px_16px_rgba(20,21,39,0.2)]'
+                ? 'bg-[#141527] text-white shadow-[0_6px_16px_rgba(20,21,39,0.2)] dark:bg-saffron'
                 : 'text-text-secondary hover:bg-surface-variant hover:text-text-primary'
             }`}
           >
@@ -262,7 +327,7 @@ export const PlannerScreen: React.FC = () => {
             onClick={() => setTab('plans')}
             className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-bold transition-all duration-200 whitespace-nowrap ${
               tab === 'plans'
-                ? 'bg-[#141527] text-white shadow-[0_6px_16px_rgba(20,21,39,0.2)]'
+                ? 'bg-[#141527] text-white shadow-[0_6px_16px_rgba(20,21,39,0.2)] dark:bg-saffron'
                 : 'text-text-secondary hover:bg-surface-variant hover:text-text-primary'
             }`}
           >
@@ -280,7 +345,7 @@ export const PlannerScreen: React.FC = () => {
                 <p className="text-[11px] font-semibold text-text-secondary">
                   Monthly Total
                 </p>
-                <p className="mt-1 text-lg font-extrabold tabular-nums text-text-primary">
+                <p className="privacy-amt mt-1 text-lg font-extrabold tabular-nums text-text-primary">
                   {formatRupees(reminderSummary.totalMonthly)}
                 </p>
               </div>
@@ -288,7 +353,7 @@ export const PlannerScreen: React.FC = () => {
                 <p className="text-[11px] font-semibold text-text-secondary">
                   Unpaid Left
                 </p>
-                <p className="mt-1 text-lg font-extrabold tabular-nums text-saffron-dark">
+                <p className="privacy-amt mt-1 text-lg font-extrabold tabular-nums text-saffron-dark dark:text-saffron-light">
                   {formatRupees(reminderSummary.unpaidAmount)}
                 </p>
               </div>
@@ -316,7 +381,9 @@ export const PlannerScreen: React.FC = () => {
               >
                 <div className="flex items-center justify-between">
                   <h2 className="text-base font-bold text-text-primary">
-                    Add Bill or Payment Reminder
+                    {editingReminderId
+                      ? 'Edit Reminder'
+                      : 'Add Bill or Payment Reminder'}
                   </h2>
                 </div>
 
@@ -443,7 +510,9 @@ export const PlannerScreen: React.FC = () => {
                   {saving ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <span>Save Reminder</span>
+                    <span>
+                      {editingReminderId ? 'Update Reminder' : 'Save Reminder'}
+                    </span>
                   )}
                 </button>
               </form>
@@ -464,7 +533,7 @@ export const PlannerScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowAddReminder(true)}
-                  className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#141527] px-4 text-xs font-bold text-white hover:bg-saffron"
+                  className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#141527] px-4 text-xs font-bold text-white hover:bg-saffron dark:bg-saffron dark:hover:bg-saffron-light"
                 >
                   <Plus size={14} />
                   <span>Add first reminder</span>
@@ -539,55 +608,87 @@ export const PlannerScreen: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
-                        <span className="mr-1 text-base font-extrabold tabular-nums text-text-primary">
+                      <div className="flex shrink-0 items-center justify-between gap-1.5 sm:justify-end">
+                        <span className="privacy-amt mr-1 text-base font-extrabold tabular-nums text-text-primary">
                           {formatRupees(r.amount)}
                         </span>
-                        {st.isPaid ? (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() =>
-                              void runAction(r.id, () =>
-                                toggleReminderPaid(r, false)
-                              )
-                            }
-                            className="inline-flex h-8 items-center gap-1 rounded-xl border border-divider bg-surface-variant/80 px-3 text-xs font-semibold text-text-secondary hover:bg-surface-variant hover:text-text-primary"
-                          >
-                            <span>Undo</span>
-                          </button>
+                        {confirmDeleteId === r.id ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="h-8 rounded-xl bg-surface-variant px-2.5 text-xs font-semibold text-text-secondary"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                void runAction(r.id, () => deleteReminder(r.id));
+                                setConfirmDeleteId(null);
+                              }}
+                              className="h-8 rounded-xl bg-danger px-2.5 text-xs font-bold text-white"
+                            >
+                              Delete
+                            </button>
+                          </>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() =>
-                              void runAction(r.id, () =>
-                                toggleReminderPaid(r, true)
-                              )
-                            }
-                            className="inline-flex h-8 items-center gap-1 rounded-xl bg-deep-green px-3 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#15703e]"
-                          >
-                            {isBusy ? (
-                              <Loader2 size={13} className="animate-spin" />
+                          <>
+                            {st.isPaid ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void runAction(r.id, () =>
+                                    toggleReminderPaid(r, false)
+                                  )
+                                }
+                                className="inline-flex h-8 items-center gap-1 rounded-xl border border-divider bg-surface-variant/80 px-3 text-xs font-semibold text-text-secondary hover:bg-surface-variant hover:text-text-primary"
+                              >
+                                <span>Undo</span>
+                              </button>
                             ) : (
-                              <>
-                                <Check size={13} />
-                                <span>Pay &amp; Log</span>
-                              </>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void runAction(r.id, () =>
+                                    toggleReminderPaid(r, true)
+                                  )
+                                }
+                                className="inline-flex h-8 items-center gap-1 rounded-xl bg-deep-green px-3 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#15703e]"
+                              >
+                                {isBusy ? (
+                                  <Loader2 size={13} className="animate-spin" />
+                                ) : (
+                                  <>
+                                    <Check size={13} />
+                                    <span>Pay &amp; Log</span>
+                                  </>
+                                )}
+                              </button>
                             )}
-                          </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openEditReminder(r)}
+                              aria-label={`Edit ${r.title}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary/70 transition-colors hover:bg-saffron-container hover:text-saffron-dark"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDeleteId(r.id)}
+                              aria-label={`Delete ${r.title}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary/70 transition-colors hover:bg-danger-bg hover:text-danger"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </>
                         )}
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void runAction(r.id, () => deleteReminder(r.id))
-                          }
-                          aria-label={`Delete ${r.title}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-xl text-text-secondary/70 transition-colors hover:bg-danger-bg hover:text-danger"
-                        >
-                          <Trash2 size={14} />
-                        </button>
                       </div>
                     </div>
                   );
@@ -609,7 +710,7 @@ export const PlannerScreen: React.FC = () => {
                     <p className="text-xs font-medium text-white/65">
                       Active Buy Plans Progress
                     </p>
-                    <p className="mt-1 text-2xl font-extrabold tabular-nums">
+                    <p className="privacy-amt mt-1 text-2xl font-extrabold tabular-nums">
                       {formatRupees(planSummary.totalSaved)}{' '}
                       <span className="text-sm font-medium text-white/60">
                         / {formatRupees(planSummary.totalTarget)}
@@ -658,7 +759,7 @@ export const PlannerScreen: React.FC = () => {
                 className="animate-modal-in glass-panel flex flex-col gap-4 rounded-[24px] p-5"
               >
                 <h2 className="text-base font-bold text-text-primary">
-                  Plan a Future Purchase
+                  {editingPlanId ? 'Edit Future Buy Plan' : 'Plan a Future Purchase'}
                 </h2>
 
                 <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -809,7 +910,9 @@ export const PlannerScreen: React.FC = () => {
                   {saving ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <span>Create Future Buy Plan</span>
+                    <span>
+                      {editingPlanId ? 'Update Plan' : 'Create Future Buy Plan'}
+                    </span>
                   )}
                 </button>
               </form>
@@ -832,7 +935,7 @@ export const PlannerScreen: React.FC = () => {
                     onClick={() => setPlanFilter(key)}
                     className={`h-8 shrink-0 rounded-xl px-3 text-xs font-semibold transition-all whitespace-nowrap ${
                       planFilter === key
-                        ? 'bg-[#141527] text-white'
+                        ? 'bg-[#141527] text-white dark:bg-saffron'
                         : 'glass-panel-subtle text-text-secondary hover:bg-surface-variant hover:text-text-primary'
                     }`}
                   >
@@ -860,7 +963,7 @@ export const PlannerScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowAddPlan(true)}
-                    className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#141527] px-4 text-xs font-bold text-white hover:bg-saffron"
+                    className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#141527] px-4 text-xs font-bold text-white hover:bg-saffron dark:bg-saffron dark:hover:bg-saffron-light"
                   >
                     <Plus size={14} />
                     <span>Add first plan</span>
@@ -917,25 +1020,59 @@ export const PlannerScreen: React.FC = () => {
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void runAction(plan.id, () => deletePlan(plan.id))
-                          }
-                          aria-label={`Delete ${plan.title}`}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-text-secondary/65 hover:bg-danger-bg hover:text-danger"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {confirmDeleteId === plan.id ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="rounded-lg bg-surface-variant px-2 py-1 text-[11px] font-semibold text-text-secondary"
+                              >
+                                No
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  void runAction(plan.id, () => deletePlan(plan.id));
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="rounded-lg bg-danger px-2 py-1 text-[11px] font-bold text-white"
+                              >
+                                Del
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openEditPlan(plan)}
+                                aria-label={`Edit ${plan.title}`}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-text-secondary/65 hover:bg-saffron-container hover:text-saffron-dark"
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteId(plan.id)}
+                                aria-label={`Delete ${plan.title}`}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-text-secondary/65 hover:bg-danger-bg hover:text-danger"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex flex-col gap-1.5">
                         <div className="flex items-baseline justify-between text-xs tabular-nums">
-                          <span className="font-bold text-text-primary">
+                          <span className="privacy-amt font-bold text-text-primary">
                             {formatRupees(plan.savedAmount)} saved
                           </span>
-                          <span className="font-semibold text-text-secondary">
+                          <span className="privacy-amt font-semibold text-text-secondary">
                             {Math.round(pct)}% of {formatRupees(plan.targetAmount)}
                           </span>
                         </div>
@@ -981,7 +1118,7 @@ export const PlannerScreen: React.FC = () => {
                                 purchasePlan(plan, true)
                               )
                             }
-                            className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg bg-[#141527] px-3 text-[11px] font-bold text-white transition-colors hover:bg-deep-green"
+                            className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg bg-[#141527] px-3 text-[11px] font-bold text-white transition-colors hover:bg-deep-green dark:bg-saffron dark:hover:bg-deep-green"
                           >
                             {isBusy ? (
                               <Loader2 size={12} className="animate-spin" />

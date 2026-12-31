@@ -19,9 +19,9 @@ export function downloadExpensesCsv(params: {
   year: number;
 }): void {
   const { expenses, spaceType, spaceLabel, month, year } = params;
-  const headers = ['Date', 'Category', 'Note', 'Amount (INR)', 'Space'];
+  const headers = ['Date', 'Category', 'Note', 'Method', 'Amount (INR)', 'Space'];
   if (spaceType === SpaceType.FAMILY) {
-    headers.splice(3, 0, 'Member');
+    headers.splice(4, 0, 'Member');
   }
 
   const rows = expenses.map((exp) => {
@@ -30,11 +30,12 @@ export function downloadExpensesCsv(params: {
       dateStr,
       exp.categoryName,
       exp.note || '',
+      exp.paymentMethod || 'UPI',
       exp.amount,
       exp.spaceType,
     ];
     if (spaceType === SpaceType.FAMILY) {
-      cols.splice(3, 0, exp.userName);
+      cols.splice(4, 0, exp.userName);
     }
     return cols.map(escapeCsv).join(',');
   });
@@ -101,4 +102,59 @@ export function buildMonthlyReportText(params: {
   }
 
   return lines.join('\n');
+}
+
+export function downloadJsonBackup(data: Record<string, unknown>, label: string): void {
+  const json = JSON.stringify(data, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const safeLabel = label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `vaulto-backup-${safeLabel}-${dateStr}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadRangeExpensesCsv(params: {
+  expenses: Expense[];
+  spaceType: SpaceType;
+  spaceLabel: string;
+  fromDate: string;
+  toDate: string;
+}): void {
+  const { expenses, spaceType, spaceLabel, fromDate, toDate } = params;
+  const headers = ['Date', 'Category', 'Note', 'Method', 'Amount (INR)', 'Space'];
+  if (spaceType === SpaceType.FAMILY) {
+    headers.splice(4, 0, 'Member');
+  }
+  const rows = expenses.map((exp) => {
+    const dateStr = new Date(exp.date).toISOString().slice(0, 10);
+    const cols: (string | number)[] = [
+      dateStr,
+      exp.categoryName,
+      exp.note || '',
+      exp.paymentMethod || 'UPI',
+      exp.amount,
+      exp.spaceType,
+    ];
+    if (spaceType === SpaceType.FAMILY) {
+      cols.splice(4, 0, exp.userName);
+    }
+    return cols.map(escapeCsv).join(',');
+  });
+  const csv = [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const safeSpace = spaceLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `vaulto-${safeSpace}-${fromDate}-to-${toDate}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

@@ -5,6 +5,7 @@ interface MiniStatProps {
   label: string;
   value: string;
   tint?: string;
+  blurAmount?: boolean;
 }
 
 export const MiniStat: React.FC<MiniStatProps> = ({
@@ -12,6 +13,7 @@ export const MiniStat: React.FC<MiniStatProps> = ({
   label,
   value,
   tint = '#FF6B00',
+  blurAmount = false,
 }) => {
   return (
     <div className="glass-panel card-lift flex items-center gap-3 rounded-2xl p-3.5">
@@ -23,7 +25,11 @@ export const MiniStat: React.FC<MiniStatProps> = ({
         {icon}
       </span>
       <div className="min-w-0">
-        <p className="truncate text-sm font-extrabold tabular-nums text-text-primary leading-tight sm:text-base">
+        <p
+          className={`truncate text-sm font-extrabold tabular-nums text-text-primary leading-tight sm:text-base ${
+            blurAmount ? 'privacy-amt' : ''
+          }`}
+        >
           {value}
         </p>
         <p className="mt-0.5 text-xs font-medium text-text-secondary truncate">

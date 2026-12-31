@@ -57,7 +57,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   };
 
   return (
-    <div className="pointer-events-none fixed right-0 bottom-3.5 left-0 z-30 flex justify-center px-3 sm:px-6">
+    <div className="no-print pointer-events-none fixed right-0 bottom-[max(0.875rem,env(safe-area-inset-bottom))] left-0 z-30 flex justify-center px-3 sm:px-6">
       <nav
         aria-label="Primary navigation"
         className="glass-dock pointer-events-auto flex w-full max-w-md items-center gap-1 rounded-[24px] p-1.5"

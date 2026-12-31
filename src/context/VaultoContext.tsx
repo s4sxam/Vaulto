@@ -22,6 +22,7 @@ import {
   FuturePlan,
   Income,
   IncomeSource,
+  PaymentMethod,
   PlanPriority,
   Reminder,
   ReminderFrequency,
@@ -37,6 +38,8 @@ export interface ToastMessage {
   id: number;
   text: string;
   tone: 'success' | 'info' | 'warning';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 interface VaultoContextValue {
@@ -50,6 +53,10 @@ interface VaultoContextValue {
   year: number;
   darkMode: boolean;
   toggleDarkMode: () => void;
+  privacyMode: boolean;
+  togglePrivacyMode: () => void;
+  pendingCategoryFilter: string | null;
+  setPendingCategoryFilter: (category: string | null) => void;
   categories: Category[];
   expenses: Expense[];
   reminders: Reminder[];
@@ -57,15 +64,24 @@ interface VaultoContextValue {
   incomes: Income[];
   totalIncome: number;
   netCashflow: number;
+  savingsRate: number | null;
   categoryBudgets: CategoryBudget[];
   splits: SplitRecord[];
   totalSpent: number;
   currentBudget: number;
+  effectiveBudget: number;
+  rolloverEnabled: boolean;
+  rolloverAmount: number;
+  toggleRollover: () => void;
   personalBudget: number;
   remaining: number;
   dailyAverage: number;
   toast: ToastMessage | null;
-  showToast: (text: string, tone?: ToastMessage['tone']) => void;
+  showToast: (
+    text: string,
+    tone?: ToastMessage['tone'],
+    action?: { label: string; onAction: () => void }
+  ) => void;
   dismissToast: () => void;
   setSpace: (space: SpaceType) => void;
   setMonth: (month: number, year: number) => void;
@@ -82,17 +98,20 @@ interface VaultoContextValue {
     category: Category,
     amount: number,
     note: string,
-    spentAt?: number
+    spentAt?: number,
+    paymentMethod?: PaymentMethod
   ) => Promise<void>;
   updateExpense: (
     expense: Expense,
     category: Category,
     amount: number,
     note: string,
-    spentAt: number
+    spentAt: number,
+    paymentMethod?: PaymentMethod
   ) => Promise<void>;
   deleteExpense: (id: string) => Promise<void>;
   addCustomCategory: (name: string, emoji: string) => Promise<Category | null>;
+  deleteCustomCategory: (categoryId: string) => Promise<void>;
   updateEmoji: (emoji: string) => Promise<void>;
   addReminder: (input: {
     title: string;
@@ -103,6 +122,18 @@ interface VaultoContextValue {
     categoryEmoji: string;
     note: string;
   }) => Promise<void>;
+  updateReminder: (
+    reminderId: string,
+    input: {
+      title: string;
+      amount: number;
+      dueDay: number;
+      frequency: ReminderFrequency;
+      categoryName: string;
+      categoryEmoji: string;
+      note: string;
+    }
+  ) => Promise<void>;
   toggleReminderPaid: (reminder: Reminder, markAsExpense?: boolean) => Promise<void>;
   deleteReminder: (reminderId: string) => Promise<void>;
   addPlan: (input: {
@@ -116,6 +147,20 @@ interface VaultoContextValue {
     categoryEmoji: string;
     note: string;
   }) => Promise<void>;
+  updatePlan: (
+    planId: string,
+    input: {
+      title: string;
+      targetAmount: number;
+      savedAmount: number;
+      monthlySave: number;
+      priority: PlanPriority;
+      targetDate: string;
+      categoryName: string;
+      categoryEmoji: string;
+      note: string;
+    }
+  ) => Promise<void>;
   contributePlan: (plan: FuturePlan, delta: number) => Promise<void>;
   purchasePlan: (plan: FuturePlan, logExpense: boolean) => Promise<void>;
   deletePlan: (planId: string) => Promise<void>;
@@ -126,6 +171,16 @@ interface VaultoContextValue {
     receivedAt: number;
     note: string;
   }) => Promise<void>;
+  updateIncome: (
+    incomeId: string,
+    input: {
+      title: string;
+      amount: number;
+      source: IncomeSource;
+      receivedAt: number;
+      note: string;
+    }
+  ) => Promise<void>;
   deleteIncome: (incomeId: string) => Promise<void>;
   setCategoryBudget: (categoryName: string, limitAmount: number) => Promise<void>;
   deleteCategoryBudget: (budgetId: string) => Promise<void>;
@@ -165,19 +220,80 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   const [splits, setSplits] = useState<SplitRecord[]>([]);
   const [personalBudget, setPersonalBudgetState] = useState<number>(0);
 
+  const [privacyMode, setPrivacyMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('vaulto_privacy') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [pendingCategoryFilter, setPendingCategoryFilter] = useState<string | null>(null);
+
+  const togglePrivacyMode = useCallback(() => {
+    setPrivacyMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('vaulto_privacy', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('privacy-mode', privacyMode);
+    }
+  }, [privacyMode]);
+
+  const [rolloverEnabled, setRolloverEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('vaulto_rollover') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [rolloverAmount, setRolloverAmount] = useState<number>(0);
+
+  const toggleRollover = useCallback(() => {
+    setRolloverEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('vaulto_rollover', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimer = useRef<number | null>(null);
 
   const showToast = useCallback(
-    (text: string, tone: ToastMessage['tone'] = 'success') => {
+    (
+      text: string,
+      tone: ToastMessage['tone'] = 'success',
+      action?: { label: string; onAction: () => void }
+    ) => {
       if (toastTimer.current) {
         window.clearTimeout(toastTimer.current);
       }
       const id = Date.now();
-      setToast({ id, text, tone });
-      toastTimer.current = window.setTimeout(() => {
-        setToast((prev) => (prev && prev.id === id ? null : prev));
-      }, 2800);
+      setToast({
+        id,
+        text,
+        tone,
+        actionLabel: action?.label,
+        onAction: action?.onAction,
+      });
+      toastTimer.current = window.setTimeout(
+        () => {
+          setToast((prev) => (prev && prev.id === id ? null : prev));
+        },
+        action ? 4500 : 2800
+      );
     },
     []
   );
@@ -363,6 +479,51 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     return 0;
   }, [uid, family, activeSpace, personalBudget]);
 
+  // Compute previous month's unused budget once per space/month change when rollover is enabled
+  useEffect(() => {
+    if (!rolloverEnabled || !uid) {
+      setRolloverAmount(0);
+      return;
+    }
+    const targetId = activeSpace === SpaceType.FAMILY ? family?.id : uid;
+    if (!targetId) {
+      setRolloverAmount(0);
+      return;
+    }
+    const prevDate = new Date(year, month - 2, 1);
+    const prevMonth = prevDate.getMonth() + 1;
+    const prevYear = prevDate.getFullYear();
+    let cancelled = false;
+    (async () => {
+      try {
+        const [prevExpenses, prevLimit] = await Promise.all([
+          budgetRepository.fetchExpensesForMonth(
+            activeSpace,
+            targetId,
+            prevMonth,
+            prevYear
+          ),
+          activeSpace === SpaceType.PERSONAL
+            ? budgetRepository.fetchPersonalBudget(uid, prevMonth, prevYear)
+            : Promise.resolve(family?.monthlyBudget ?? 0),
+        ]);
+        if (cancelled) return;
+        const prevSpent = prevExpenses.reduce((s, e) => s + e.amount, 0);
+        setRolloverAmount(prevLimit > 0 ? Math.max(prevLimit - prevSpent, 0) : 0);
+      } catch {
+        if (!cancelled) setRolloverAmount(0);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rolloverEnabled, uid, activeSpace, family?.id, family?.monthlyBudget, month, year]);
+
+  const effectiveBudget =
+    currentBudget > 0 && rolloverEnabled
+      ? currentBudget + rolloverAmount
+      : currentBudget;
+
   const totalSpent = useMemo(
     () => expenses.reduce((sum, item) => sum + item.amount, 0),
     [expenses]
@@ -375,7 +536,12 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const netCashflow = totalIncome - totalSpent;
 
-  const remaining = currentBudget - totalSpent;
+  const savingsRate = useMemo(() => {
+    if (totalIncome <= 0) return null;
+    return Math.round(((totalIncome - totalSpent) / totalIncome) * 100);
+  }, [totalIncome, totalSpent]);
+
+  const remaining = effectiveBudget - totalSpent;
 
   const dailyAverage = useMemo(() => {
     if (totalSpent === 0) return 0;
@@ -477,7 +643,8 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       category: Category,
       amount: number,
       note: string,
-      spentAt?: number
+      spentAt?: number,
+      paymentMethod?: PaymentMethod
     ) => {
       if (!uid) return;
       const d = spentAt ? new Date(spentAt) : null;
@@ -497,6 +664,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         month: targetMonth,
         year: targetYear,
         spentAt,
+        paymentMethod,
       });
     },
     [uid, activeFamilyId, activeSpace, profile, firebaseUser, month, year]
@@ -508,7 +676,8 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       category: Category,
       amount: number,
       note: string,
-      spentAt: number
+      spentAt: number,
+      paymentMethod?: PaymentMethod
     ) => {
       const d = new Date(spentAt);
       await budgetRepository.updateExpense(expense.id, {
@@ -520,6 +689,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
         month: d.getMonth() + 1,
         year: d.getFullYear(),
         spentAt,
+        paymentMethod,
       });
       showToast('Expense updated');
     },
@@ -528,10 +698,37 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const deleteExpense = useCallback(
     async (id: string) => {
+      const target = expenses.find((e) => e.id === id);
       await budgetRepository.deleteExpense(id);
-      showToast('Expense removed', 'info');
+      if (target) {
+        showToast('Expense removed', 'info', {
+          label: 'Undo',
+          onAction: () => {
+            void budgetRepository
+              .addExpense({
+                spaceType: target.spaceType,
+                familyId: target.familyId,
+                userId: target.userId,
+                userName: target.userName,
+                userEmoji: target.userEmoji,
+                categoryId: target.categoryId,
+                categoryName: target.categoryName,
+                categoryEmoji: target.categoryEmoji,
+                amount: target.amount,
+                note: target.note,
+                month: target.month,
+                year: target.year,
+                spentAt: target.date,
+                paymentMethod: target.paymentMethod,
+              })
+              .then(() => showToast('Expense restored'));
+          },
+        });
+      } else {
+        showToast('Expense removed', 'info');
+      }
     },
-    [showToast]
+    [expenses, showToast]
   );
 
   const addCustomCategory = useCallback(
@@ -540,6 +737,15 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       return budgetRepository.addCustomCategory(uid, name, emoji);
     },
     [uid]
+  );
+
+  const deleteCustomCategory = useCallback(
+    async (categoryId: string) => {
+      if (!uid) return;
+      await budgetRepository.deleteCustomCategory(uid, categoryId);
+      showToast('Custom category deleted', 'info');
+    },
+    [uid, showToast]
   );
 
   const updateEmoji = useCallback(
@@ -626,6 +832,26 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     [uid, showToast]
   );
 
+  const updateReminder = useCallback(
+    async (
+      reminderId: string,
+      input: {
+        title: string;
+        amount: number;
+        dueDay: number;
+        frequency: ReminderFrequency;
+        categoryName: string;
+        categoryEmoji: string;
+        note: string;
+      }
+    ) => {
+      if (!uid) return;
+      await plannerRepository.updateReminder(uid, reminderId, input);
+      showToast('Reminder updated');
+    },
+    [uid, showToast]
+  );
+
   const addPlan = useCallback(
     async (input: {
       title: string;
@@ -641,6 +867,28 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!uid) return;
       await plannerRepository.addPlan(uid, input);
       showToast('Future buy plan created');
+    },
+    [uid, showToast]
+  );
+
+  const updatePlan = useCallback(
+    async (
+      planId: string,
+      input: {
+        title: string;
+        targetAmount: number;
+        savedAmount: number;
+        monthlySave: number;
+        priority: PlanPriority;
+        targetDate: string;
+        categoryName: string;
+        categoryEmoji: string;
+        note: string;
+      }
+    ) => {
+      if (!uid) return;
+      await plannerRepository.updatePlan(uid, planId, input);
+      showToast('Plan updated');
     },
     [uid, showToast]
   );
@@ -726,6 +974,29 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     [uid, showToast]
   );
 
+  const updateIncome = useCallback(
+    async (
+      incomeId: string,
+      input: {
+        title: string;
+        amount: number;
+        source: IncomeSource;
+        receivedAt: number;
+        note: string;
+      }
+    ) => {
+      if (!uid) return;
+      const d = new Date(input.receivedAt);
+      await financeRepository.updateIncome(uid, incomeId, {
+        ...input,
+        month: d.getMonth() + 1,
+        year: d.getFullYear(),
+      });
+      showToast('Income updated');
+    },
+    [uid, showToast]
+  );
+
   const deleteIncome = useCallback(
     async (incomeId: string) => {
       if (!uid) return;
@@ -799,6 +1070,10 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     year,
     darkMode,
     toggleDarkMode,
+    privacyMode,
+    togglePrivacyMode,
+    pendingCategoryFilter,
+    setPendingCategoryFilter,
     categories,
     expenses,
     reminders,
@@ -806,10 +1081,15 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     incomes,
     totalIncome,
     netCashflow,
+    savingsRate,
     categoryBudgets,
     splits,
     totalSpent,
     currentBudget,
+    effectiveBudget,
+    rolloverEnabled,
+    rolloverAmount,
+    toggleRollover,
     personalBudget,
     remaining,
     dailyAverage,
@@ -831,15 +1111,19 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     updateExpense,
     deleteExpense,
     addCustomCategory,
+    deleteCustomCategory,
     updateEmoji,
     addReminder,
+    updateReminder,
     toggleReminderPaid,
     deleteReminder,
     addPlan,
+    updatePlan,
     contributePlan,
     purchasePlan,
     deletePlan,
     addIncome,
+    updateIncome,
     deleteIncome,
     setCategoryBudget,
     deleteCategoryBudget,

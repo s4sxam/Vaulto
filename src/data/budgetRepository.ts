@@ -24,6 +24,7 @@ import {
   Expense,
   FamilyGroup,
   FamilyMemberProfile,
+  PaymentMethod,
   SpaceType,
 } from '../types/models';
 import { DEFAULT_CATEGORIES, MAX_EXPENSE_AMOUNT } from '../utils/constants';
@@ -89,6 +90,11 @@ function mapExpense(id: string, data: Record<string, unknown>): Expense {
     typeof data.spentAt === 'number' && data.spentAt > 0
       ? data.spentAt
       : createdMs;
+  const pm = data.paymentMethod;
+  const paymentMethod: PaymentMethod | undefined =
+    pm === 'UPI' || pm === 'CASH' || pm === 'CARD' || pm === 'BANK'
+      ? pm
+      : undefined;
   return {
     id: typeof data.id === 'string' ? data.id : id,
     spaceType:
@@ -106,6 +112,7 @@ function mapExpense(id: string, data: Record<string, unknown>): Expense {
     month: typeof data.month === 'number' ? data.month : 1,
     year: typeof data.year === 'number' ? data.year : new Date().getFullYear(),
     date: spentMs,
+    ...(paymentMethod ? { paymentMethod } : {}),
   };
 }
 
@@ -394,6 +401,15 @@ export const budgetRepository = {
     }
   },
 
+  async deleteCustomCategory(uid: string, categoryId: string): Promise<void> {
+    const path = `users/${uid}/categories/${categoryId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'categories', categoryId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
+
   // ─── EXPENSES ──────────────────────────────────────────────────────────────
 
   async addExpense(input: {
@@ -410,6 +426,7 @@ export const budgetRepository = {
     month: number;
     year: number;
     spentAt?: number;
+    paymentMethod?: PaymentMethod;
   }): Promise<void> {
     const id = generateId();
     const path = `expenses/${id}`;
@@ -433,6 +450,9 @@ export const budgetRepository = {
     if (typeof input.spentAt === 'number' && input.spentAt > 0) {
       payload.spentAt = Math.min(input.spentAt, 4102444800000);
     }
+    if (input.paymentMethod) {
+      payload.paymentMethod = input.paymentMethod;
+    }
     try {
       await setDoc(doc(db, 'expenses', id), payload);
     } catch (error) {
@@ -451,21 +471,24 @@ export const budgetRepository = {
       month: number;
       year: number;
       spentAt: number;
+      paymentMethod?: PaymentMethod;
     }
   ): Promise<void> {
     const path = `expenses/${id}`;
     const safeAmount = Math.min(Math.max(Number(patch.amount), 0.01), MAX_EXPENSE_AMOUNT);
+    const data = {
+      categoryId: patch.categoryId,
+      categoryName: clampStr(patch.categoryName, 30) || 'Other',
+      categoryEmoji: clampStr(patch.categoryEmoji, 16) || 'icon:tag',
+      amount: safeAmount,
+      note: clampStr(patch.note, 100),
+      month: patch.month,
+      year: patch.year,
+      spentAt: Math.min(Math.max(patch.spentAt, 1), 4102444800000),
+      ...(patch.paymentMethod ? { paymentMethod: patch.paymentMethod } : {}),
+    };
     try {
-      await updateDoc(doc(db, 'expenses', id), {
-        categoryId: patch.categoryId,
-        categoryName: clampStr(patch.categoryName, 30) || 'Other',
-        categoryEmoji: clampStr(patch.categoryEmoji, 16) || 'icon:tag',
-        amount: safeAmount,
-        note: clampStr(patch.note, 100),
-        month: patch.month,
-        year: patch.year,
-        spentAt: Math.min(Math.max(patch.spentAt, 1), 4102444800000),
-      });
+      await updateDoc(doc(db, 'expenses', id), data);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
@@ -514,6 +537,63 @@ export const budgetRepository = {
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, path);
     }
+  },
+
+  async fetchPersonalBudget(
+    uid: string,
+    month: number,
+    year: number
+  ): Promise<number> {
+    const id = `${uid}_${month}_${year}`;
+    const path = `budgets/${id}`;
+    try {
+      const snap = await getDoc(doc(db, 'budgets', id));
+      if (!snap.exists()) return 0;
+      const val = snap.data().amount;
+      return typeof val === 'number' ? val : 0;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  },
+
+  async fetchAllExpenses(
+    spaceType: SpaceType,
+    ownerOrFamilyId: string
+  ): Promise<Expense[]> {
+    const path = 'expenses';
+    if (!ownerOrFamilyId) return [];
+    const q =
+      spaceType === SpaceType.PERSONAL
+        ? query(
+            collection(db, path),
+            where('spaceType', '==', SpaceType.PERSONAL),
+            where('userId', '==', ownerOrFamilyId),
+            limit(1000)
+          )
+        : query(
+            collection(db, path),
+            where('spaceType', '==', SpaceType.FAMILY),
+            where('familyId', '==', ownerOrFamilyId),
+            limit(1000)
+          );
+    try {
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => mapExpense(d.id, d.data()))
+        .sort((a, b) => b.date - a.date);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  },
+
+  async fetchExpensesForRange(
+    spaceType: SpaceType,
+    ownerOrFamilyId: string,
+    fromMs: number,
+    toMs: number
+  ): Promise<Expense[]> {
+    const all = await this.fetchAllExpenses(spaceType, ownerOrFamilyId);
+    return all.filter((e) => e.date >= fromMs && e.date <= toMs);
   },
 
   subscribePersonalExpenses(

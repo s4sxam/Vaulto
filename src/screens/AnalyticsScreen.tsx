@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowLeft, BarChart3, Download } from 'lucide-react';
+import { ArrowLeft, BarChart3, ChevronRight, CreditCard, Download } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -18,10 +18,12 @@ import { CategoryBudgetsCard } from '../components/CategoryBudgetsCard';
 import { CategoryDonutChart } from '../components/CategoryDonutChart';
 import { CategoryIconBox } from '../components/CategoryIcon';
 import { MonthComparisonCard } from '../components/MonthComparisonCard';
+import { MultiMonthTrendCard } from '../components/MultiMonthTrendCard';
+import { SpaceMonthControls } from '../components/SpaceMonthControls';
 import { SpendingTrendCharts } from '../components/SpendingTrendCharts';
 import { useVaulto } from '../context/VaultoContext';
 import { SpaceType } from '../types/models';
-import { BAR_COLORS } from '../utils/constants';
+import { BAR_COLORS, PAYMENT_METHODS } from '../utils/constants';
 import { downloadExpensesCsv } from '../utils/export';
 import {
   formatMonthYear,
@@ -46,6 +48,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
     month,
     year,
     darkMode,
+    setPendingCategoryFilter,
   } = useVaulto();
 
   const byCategory = useMemo(() => {
@@ -91,6 +94,30 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
       map.set(day, (map.get(day) ?? 0) + e.amount);
     }
     return map;
+  }, [expenses]);
+
+  const byPaymentMethod = useMemo(() => {
+    const totals = new Map<string, { amount: number; count: number }>();
+    for (const e of expenses) {
+      const method = e.paymentMethod || 'Unspecified';
+      const prev = totals.get(method);
+      totals.set(method, {
+        amount: (prev?.amount ?? 0) + e.amount,
+        count: (prev?.count ?? 0) + 1,
+      });
+    }
+    return Array.from(totals.entries())
+      .map(([id, info]) => {
+        const meta = PAYMENT_METHODS.find((m) => m.id === id);
+        return {
+          id,
+          label: meta?.label || id,
+          color: meta?.color || '#64748B',
+          amount: info.amount,
+          count: info.count,
+        };
+      })
+      .sort((a, b) => b.amount - a.amount);
   }, [expenses]);
 
   const daysInMonth = getDaysInMonth(month, year);
@@ -154,6 +181,8 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
       </header>
 
       <main className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-5 sm:px-6">
+        <SpaceMonthControls />
+
         {/* Summary strip */}
         <section className="glass-panel animate-rise-in grid grid-cols-2 gap-3 rounded-[24px] p-5 sm:grid-cols-4">
           <SummaryCol
@@ -202,6 +231,9 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
             {/* Month-over-Month Comparison */}
             <MonthComparisonCard />
 
+            {/* Multi-Month Cashflow Trend (6M / 12M) */}
+            <MultiMonthTrendCard />
+
             {/* Interactive charts grid */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <CategoryDonutChart data={byCategory} totalSpent={totalSpent} />
@@ -224,9 +256,14 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
 
             {/* Category breakdown */}
             <section className="glass-panel flex flex-col gap-3.5 rounded-[24px] p-5">
-              <h2 className="text-base font-bold text-text-primary">
-                Spending by Category
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-text-primary">
+                  Spending by Category
+                </h2>
+                <span className="text-[11px] font-medium text-text-secondary">
+                  Tap a category to filter
+                </span>
+              </div>
 
               {totalSpent > 0 && (
                 <div className="flex h-3.5 w-full overflow-hidden rounded-full">
@@ -243,7 +280,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
                 </div>
               )}
 
-              <div className="flex flex-col gap-3.5 pt-1">
+              <div className="flex flex-col gap-2 pt-1">
                 {byCategory.map((item, i) => {
                   const color = BAR_COLORS[i % BAR_COLORS.length];
                   return (
@@ -266,11 +303,68 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onBack }) => {
                       }
                       total={totalSpent}
                       color={color}
+                      onClick={() => {
+                        setPendingCategoryFilter(item.name);
+                        onBack();
+                      }}
                     />
                   );
                 })}
               </div>
             </section>
+
+            {/* Payment method breakdown */}
+            {byPaymentMethod.length > 0 && (
+              <section className="glass-panel flex flex-col gap-3.5 rounded-[24px] p-5">
+                <div className="flex items-center gap-2">
+                  <CreditCard size={16} className="text-family-blue" aria-hidden="true" />
+                  <h2 className="text-base font-bold text-text-primary">
+                    Spending by Payment Method
+                  </h2>
+                </div>
+
+                {totalSpent > 0 && (
+                  <div className="flex h-3 w-full overflow-hidden rounded-full">
+                    {byPaymentMethod.map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          width: `${(item.amount / totalSpent) * 100}%`,
+                          backgroundColor: item.color,
+                        }}
+                        title={`${item.label}: ${formatRupees(item.amount)}`}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-3 pt-1">
+                  {byPaymentMethod.map((item) => (
+                    <BreakdownRow
+                      key={item.id}
+                      icon={
+                        <span
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[10px] font-extrabold text-white"
+                          style={{ backgroundColor: item.color }}
+                          aria-hidden="true"
+                        >
+                          {item.label.slice(0, 3).toUpperCase()}
+                        </span>
+                      }
+                      name={`${item.label} (${item.count})`}
+                      amount={item.amount}
+                      percent={
+                        totalSpent > 0
+                          ? Math.round((item.amount / totalSpent) * 100)
+                          : 0
+                      }
+                      total={totalSpent}
+                      color={item.color}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* Member breakdown (family only, > 1 member) */}
             {activeSpace === SpaceType.FAMILY && byMember.length > 1 && (
@@ -376,7 +470,9 @@ interface SummaryColProps {
 const SummaryCol: React.FC<SummaryColProps> = ({ label, value, colorClass }) => (
   <div className="flex flex-col items-start sm:items-center sm:text-center">
     <span className="text-xs font-medium text-text-secondary">{label}</span>
-    <span className={`mt-0.5 text-lg font-extrabold tabular-nums ${colorClass}`}>
+    <span
+      className={`privacy-amt mt-0.5 text-lg font-extrabold tabular-nums ${colorClass}`}
+    >
       {value}
     </span>
   </div>
@@ -389,6 +485,7 @@ interface BreakdownRowProps {
   percent: number;
   total: number;
   color: string;
+  onClick?: () => void;
 }
 
 const BreakdownRow: React.FC<BreakdownRowProps> = ({
@@ -398,10 +495,11 @@ const BreakdownRow: React.FC<BreakdownRowProps> = ({
   percent,
   total,
   color,
+  onClick,
 }) => {
   const widthPct = total > 0 ? Math.min((amount / total) * 100, 100) : 0;
-  return (
-    <div className="flex flex-col gap-1.5">
+  const inner = (
+    <>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           {icon}
@@ -413,9 +511,16 @@ const BreakdownRow: React.FC<BreakdownRowProps> = ({
           <span className="text-xs font-semibold text-text-secondary">
             {percent}%
           </span>
-          <span className="text-sm font-bold text-text-primary">
+          <span className="privacy-amt text-sm font-bold text-text-primary">
             {formatRupees(amount)}
           </span>
+          {onClick && (
+            <ChevronRight
+              size={14}
+              className="text-text-secondary/60 transition-transform group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
+          )}
         </div>
       </div>
       <div
@@ -427,6 +532,20 @@ const BreakdownRow: React.FC<BreakdownRowProps> = ({
           style={{ width: `${widthPct}%`, backgroundColor: color }}
         />
       </div>
-    </div>
+    </>
   );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="group flex w-full flex-col gap-1.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-surface-variant/70 focus-visible:outline-2 focus-visible:outline-saffron"
+      >
+        {inner}
+      </button>
+    );
+  }
+
+  return <div className="flex flex-col gap-1.5">{inner}</div>;
 };

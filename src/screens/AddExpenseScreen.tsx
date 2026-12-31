@@ -6,6 +6,8 @@ import {
   Lock,
   Pencil,
   Plus,
+  Split,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import { CategoryChip } from '../components/CategoryChip';
@@ -14,8 +16,8 @@ import {
   CUSTOM_CATEGORY_ICONS,
 } from '../components/CategoryIcon';
 import { useVaulto } from '../context/VaultoContext';
-import { Category, Expense, SpaceType } from '../types/models';
-import { MAX_EXPENSE_AMOUNT } from '../utils/constants';
+import { Category, Expense, PaymentMethod, SpaceType } from '../types/models';
+import { MAX_EXPENSE_AMOUNT, PAYMENT_METHODS } from '../utils/constants';
 import { formatRupees } from '../utils/formatters';
 
 interface AddExpenseScreenProps {
@@ -79,9 +81,19 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   const [note, setNote] = useState(editingExpense ? editingExpense.note : initialNote);
   const [dateStr, setDateStr] = useState(defaultDateStr);
   const [selCat, setSelCat] = useState<Category | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    editingExpense?.paymentMethod ?? 'UPI'
+  );
   const [showNew, setShowNew] = useState(false);
   const [newName, setNewName] = useState('');
   const [newIconKey, setNewIconKey] = useState('icon:tag');
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitLines, setSplitLines] = useState<
+    { id: string; categoryId: string; amount: string }[]
+  >([
+    { id: 's1', categoryId: '', amount: '' },
+    { id: 's2', categoryId: '', amount: '' },
+  ]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -124,17 +136,58 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       setError(`Amount cannot exceed ${formatRupees(MAX_EXPENSE_AMOUNT)}`);
       return;
     }
+    const spentAt = dateInputToEpochMs(dateStr);
+
+    if (!editingExpense && splitMode) {
+      const validLines = splitLines.map((l) => ({
+        ...l,
+        amt: Number(l.amount) || 0,
+        cat: categories.find((c) => c.id === l.categoryId) ?? null,
+      }));
+      if (validLines.some((l) => !l.cat || l.amt <= 0)) {
+        setError('Pick a category and positive amount for each split line');
+        return;
+      }
+      const lineSum = validLines.reduce((s, l) => s + l.amt, 0);
+      if (Math.abs(lineSum - amt) > 0.5) {
+        setError(
+          `Split lines sum to ${formatRupees(lineSum)} — must match ${formatRupees(amt)}`
+        );
+        return;
+      }
+      setSaving(true);
+      try {
+        const baseNote = note.trim();
+        for (const l of validLines) {
+          if (!l.cat) continue;
+          const taggedNote = baseNote ? `[Split] ${baseNote}` : '[Split expense]';
+          await addExpense(l.cat, l.amt, taggedNote.slice(0, 100), spentAt, paymentMethod);
+        }
+        onBack();
+      } catch {
+        setError('Could not save split expenses. Please try again.');
+        setSaving(false);
+      }
+      return;
+    }
+
     if (!selCat) {
       setError('Please select a category');
       return;
     }
-    const spentAt = dateInputToEpochMs(dateStr);
     setSaving(true);
     try {
       if (editingExpense) {
-        await updateExpense(editingExpense, selCat, amt, note.trim(), spentAt);
+        await updateExpense(
+          editingExpense,
+          selCat,
+          amt,
+          note.trim(),
+          spentAt,
+          paymentMethod
+        );
       } else {
-        await addExpense(selCat, amt, note.trim(), spentAt);
+        await addExpense(selCat, amt, note.trim(), spentAt, paymentMethod);
       }
       onBack();
     } catch {
@@ -217,7 +270,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
               </div>
             </div>
             <span
-              className={`text-xl font-extrabold tabular-nums ${
+              className={`privacy-amt text-xl font-extrabold tabular-nums ${
                 remaining < 0 ? 'text-danger' : 'text-deep-green'
               }`}
             >
@@ -330,37 +383,179 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
             </span>
           )}
 
-          {/* Category */}
+          {/* Payment Method */}
           <div className="flex flex-col gap-2">
             <span className="text-sm font-semibold text-text-primary">
-              Category
+              Payment Method
             </span>
-            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
-              {categories.map((cat) => (
-                <CategoryChip
-                  key={cat.id}
-                  icon={
-                    <CategoryIcon
-                      iconKey={cat.emoji}
-                      name={cat.name}
-                      size={15}
-                    />
-                  }
-                  name={cat.name}
-                  selected={selCat?.id === cat.id}
+            <div className="grid grid-cols-4 gap-2">
+              {PAYMENT_METHODS.map((m) => {
+                const selected = paymentMethod === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setPaymentMethod(m.id)}
+                    className={`flex h-10 items-center justify-center rounded-xl border text-xs font-bold transition-all ${
+                      selected
+                        ? 'border-transparent text-white shadow-sm'
+                        : 'glass-panel-subtle border-divider text-text-secondary hover:text-text-primary'
+                    }`}
+                    style={selected ? { backgroundColor: m.color } : undefined}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Category (single or split across multiple categories) */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-text-primary">
+                Category
+              </span>
+              {!isEditing && (
+                <button
+                  type="button"
                   onClick={() => {
-                    setSelCat(cat);
+                    setSplitMode((prev) => !prev);
                     setError('');
                   }}
-                />
-              ))}
-              <CategoryChip
-                icon={<Plus size={15} strokeWidth={2.2} />}
-                name="Custom"
-                selected={showNew}
-                onClick={() => setShowNew((prev) => !prev)}
-              />
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                    splitMode
+                      ? 'bg-saffron text-white'
+                      : 'bg-surface-variant text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  <Split size={12} />
+                  <span>{splitMode ? 'Single Category' : 'Split Categories'}</span>
+                </button>
+              )}
             </div>
+
+            {!isEditing && splitMode ? (
+              <div className="glass-panel flex flex-col gap-2.5 rounded-2xl p-3.5">
+                {splitLines.map((line, idx) => (
+                  <div key={line.id} className="flex items-center gap-2">
+                    <select
+                      value={line.categoryId}
+                      onChange={(e) =>
+                        setSplitLines((prev) =>
+                          prev.map((l) =>
+                            l.id === line.id ? { ...l, categoryId: e.target.value } : l
+                          )
+                        )
+                      }
+                      aria-label={`Split line ${idx + 1} category`}
+                      className="glass-input h-10 flex-1 rounded-xl px-2.5 text-xs font-semibold text-text-primary outline-none"
+                    >
+                      <option value="">Choose category...</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={line.amount}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === '' || AMOUNT_REGEX.test(v)) {
+                          setSplitLines((prev) =>
+                            prev.map((l) =>
+                              l.id === line.id ? { ...l, amount: v } : l
+                            )
+                          );
+                        }
+                      }}
+                      placeholder="₹0"
+                      aria-label={`Split line ${idx + 1} amount`}
+                      className="glass-input h-10 w-24 shrink-0 rounded-xl px-2.5 text-xs font-bold tabular-nums text-text-primary outline-none"
+                    />
+                    {splitLines.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSplitLines((prev) => prev.filter((l) => l.id !== line.id))
+                        }
+                        aria-label="Remove split line"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-danger-bg hover:text-danger"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                {(() => {
+                  const sum = splitLines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
+                  const diff = (Number(amount) || 0) - sum;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                      <button
+                        type="button"
+                        disabled={splitLines.length >= 4}
+                        onClick={() =>
+                          setSplitLines((prev) => [
+                            ...prev,
+                            { id: `s_${Date.now()}`, categoryId: '', amount: '' },
+                          ])
+                        }
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-divider bg-card-bg px-2.5 font-bold text-text-primary hover:bg-surface-variant disabled:opacity-40"
+                      >
+                        <Plus size={12} />
+                        <span>Add Line</span>
+                      </button>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          Math.abs(diff) <= 0.5 && sum > 0
+                            ? 'text-deep-green'
+                            : 'text-text-secondary'
+                        }`}
+                      >
+                        {Math.abs(diff) <= 0.5 && sum > 0
+                          ? 'Balanced'
+                          : diff > 0
+                          ? `${formatRupees(diff)} left to assign`
+                          : `${formatRupees(-diff)} over total`}
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                {categories.map((cat) => (
+                  <CategoryChip
+                    key={cat.id}
+                    icon={
+                      <CategoryIcon
+                        iconKey={cat.emoji}
+                        name={cat.name}
+                        size={15}
+                      />
+                    }
+                    name={cat.name}
+                    selected={selCat?.id === cat.id}
+                    onClick={() => {
+                      setSelCat(cat);
+                      setError('');
+                    }}
+                  />
+                ))}
+                <CategoryChip
+                  icon={<Plus size={15} strokeWidth={2.2} />}
+                  name="Custom"
+                  selected={showNew}
+                  onClick={() => setShowNew((prev) => !prev)}
+                />
+              </div>
+            )}
           </div>
 
           {/* New category icon-picker panel */}

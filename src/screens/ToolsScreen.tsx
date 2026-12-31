@@ -1,21 +1,30 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpRight,
+  Calculator,
+  CalendarRange,
   Check,
   CheckCircle2,
   Copy,
+  CreditCard,
   Download,
   FileSpreadsheet,
   Gauge,
   Landmark,
   Loader2,
+  MessageCircle,
   Minus,
   Percent,
   PieChart as PieChartIcon,
+  PiggyBank,
   Plus,
+  Printer,
   RefreshCw,
+  Scale,
+  ShieldCheck,
   Split,
+  TrendingUp,
 } from 'lucide-react';
 import {
   Cell,
@@ -24,12 +33,25 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from 'recharts';
+import { SpaceMonthControls } from '../components/SpaceMonthControls';
 import { SplitHistoryCard } from '../components/SplitHistoryCard';
+import {
+  DebtPayoffTool,
+  TaxEstimatorTool,
+  UnitPriceInflationTool,
+} from '../components/tools/TaxDebtShopTools';
+import {
+  EmergencyGoalCalculator,
+  FdRdCalculator,
+  SipCalculator,
+} from '../components/tools/WealthTools';
 import { useVaulto } from '../context/VaultoContext';
+import { budgetRepository } from '../data/budgetRepository';
 import { SpaceType } from '../types/models';
 import {
   buildMonthlyReportText,
   downloadExpensesCsv,
+  downloadRangeExpensesCsv,
 } from '../utils/export';
 import { formatMonthYear, formatRupees } from '../utils/formatters';
 
@@ -37,14 +59,35 @@ interface ToolsScreenProps {
   onLogSplitShare: (amount: string, note: string) => void;
 }
 
-type ToolTab = 'stress' | 'split' | 'emi' | 'rule' | 'gst';
+type ToolGroup = 'daily' | 'wealth';
+type ToolTab =
+  | 'stress'
+  | 'split'
+  | 'emi'
+  | 'rule'
+  | 'gst'
+  | 'sip'
+  | 'emergency'
+  | 'fdrd'
+  | 'tax'
+  | 'debt'
+  | 'unit';
 
-const TOOL_TABS: { id: ToolTab; label: string; Icon: typeof Gauge }[] = [
+const DAILY_TABS: { id: ToolTab; label: string; Icon: typeof Gauge }[] = [
   { id: 'stress', label: 'Spend Test', Icon: Gauge },
   { id: 'split', label: 'Bill Split', Icon: Split },
   { id: 'emi', label: 'EMI Loan', Icon: Landmark },
   { id: 'rule', label: '50/30/20', Icon: PieChartIcon },
   { id: 'gst', label: 'GST & Export', Icon: Percent },
+];
+
+const WEALTH_TABS: { id: ToolTab; label: string; Icon: typeof Gauge }[] = [
+  { id: 'sip', label: 'SIP Growth', Icon: TrendingUp },
+  { id: 'emergency', label: 'Safety & Goal', Icon: ShieldCheck },
+  { id: 'fdrd', label: 'FD / RD', Icon: PiggyBank },
+  { id: 'tax', label: 'Tax Regime', Icon: Calculator },
+  { id: 'debt', label: 'Debt Payoff', Icon: CreditCard },
+  { id: 'unit', label: 'Unit & Infl.', Icon: Scale },
 ];
 
 export const ToolsScreen: React.FC<ToolsScreenProps> = ({
@@ -60,10 +103,14 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
     year,
     currentBudget,
     totalSpent,
+    totalIncome,
+    firebaseUser,
     setPersonalBudget,
+    updateFamilyBudget,
     showToast,
   } = useVaulto();
 
+  const [toolGroup, setToolGroup] = useState<ToolGroup>('daily');
   const [tab, setTab] = useState<ToolTab>('stress');
 
   // ── 1. Monthly Spend Stress-Test state ────────────────────────────────────
@@ -96,7 +143,68 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   const [discPct, setDiscPct] = useState('20');
   const [itemGstPct, setItemGstPct] = useState('18');
   const [reportCopied, setReportCopied] = useState(false);
+  const [rangeFrom, setRangeFrom] = useState(() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 2, 1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [rangeTo, setRangeTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [exportingRange, setExportingRange] = useState(false);
 
+  const visibleTabs = toolGroup === 'daily' ? DAILY_TABS : WEALTH_TABS;
+
+  const handleGroupChange = (group: ToolGroup) => {
+    setToolGroup(group);
+    setTab(group === 'daily' ? 'stress' : 'sip');
+  };
+
+  const handleExportRange = async () => {
+    const ownerOrFamilyId =
+      activeSpace === SpaceType.FAMILY ? family?.id : firebaseUser?.uid;
+    if (!ownerOrFamilyId || !rangeFrom || !rangeTo) return;
+    const fromMs = new Date(`${rangeFrom}T00:00:00`).getTime();
+    const toMs = new Date(`${rangeTo}T23:59:59.999`).getTime();
+    if (Number.isNaN(fromMs) || Number.isNaN(toMs) || fromMs > toMs) {
+      showToast('Pick a valid start and end date', 'warning');
+      return;
+    }
+    setExportingRange(true);
+    try {
+      const ranged = await budgetRepository.fetchExpensesForRange(
+        activeSpace,
+        ownerOrFamilyId,
+        fromMs,
+        toMs
+      );
+      if (ranged.length === 0) {
+        showToast('No expenses found in that date range', 'info');
+        return;
+      }
+      downloadRangeExpensesCsv({
+        expenses: ranged,
+        spaceType: activeSpace,
+        spaceLabel,
+        fromDate: rangeFrom,
+        toDate: rangeTo,
+      });
+      showToast(`Exported ${ranged.length} records`);
+    } finally {
+      setExportingRange(false);
+    }
+  };
+
+  // Prefill calculators from logged monthly income once when available
+  const seededIncomeRef = useRef(false);
+  useEffect(() => {
+    if (!seededIncomeRef.current && totalIncome > 0) {
+      const rounded = Math.round(totalIncome);
+      setSimIncome(rounded);
+      setTakeHome(String(rounded));
+      seededIncomeRef.current = true;
+    }
+  }, [totalIncome]);
+
+  const isFamilyBudgetTarget = activeSpace === SpaceType.FAMILY && Boolean(family);
   const spaceLabel =
     activeSpace === SpaceType.FAMILY
       ? family?.name || 'Family'
@@ -225,12 +333,31 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
     }
   };
 
+  const applyTargetBudget = async (rawAmount: number, toastPrefix?: string) => {
+    const limit = Math.min(Math.round(rawAmount), 10_000_000);
+    if (limit <= 0) return;
+    if (isFamilyBudgetTarget) {
+      await updateFamilyBudget(limit);
+      showToast(
+        toastPrefix
+          ? `${toastPrefix} — Family budget set to ${formatRupees(limit)}`
+          : `Family budget set to ${formatRupees(limit)}`
+      );
+    } else {
+      await setPersonalBudget(limit);
+      showToast(
+        toastPrefix
+          ? `${toastPrefix} — Personal budget set to ${formatRupees(limit)}`
+          : `Personal budget set to ${formatRupees(limit)}`
+      );
+    }
+  };
+
   const handleApplySimBudget = async () => {
     if (stress.totalOut <= 0) return;
     setApplyingBudget(true);
     try {
-      await setPersonalBudget(Math.min(Math.round(stress.totalOut), 10_000_000));
-      showToast(`Personal budget set to ${formatRupees(stress.totalOut)}`);
+      await applyTargetBudget(stress.totalOut);
     } finally {
       setApplyingBudget(false);
     }
@@ -285,27 +412,57 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-5 sm:px-6">
-        {/* Scrollable glass tab bar */}
-        <div className="glass-panel no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl p-1.5">
-          {TOOL_TABS.map(({ id, label, Icon }) => {
-            const active = tab === id;
-            return (
+      <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-5 sm:px-6">
+        <div className="no-print flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SpaceMonthControls />
+            <div className="glass-panel-subtle inline-flex gap-0.5 rounded-xl p-1">
               <button
-                key={id}
                 type="button"
-                onClick={() => setTab(id)}
-                className={`flex h-9 shrink-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap transition-all duration-200 ${
-                  active
-                    ? 'bg-[#141527] text-white shadow-[0_5px_14px_rgba(20,21,39,0.2)] dark:bg-saffron'
-                    : 'text-text-secondary hover:bg-surface-variant hover:text-text-primary'
+                onClick={() => handleGroupChange('daily')}
+                className={`h-7 rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap ${
+                  toolGroup === 'daily'
+                    ? 'bg-[#141527] text-white shadow-xs dark:bg-saffron'
+                    : 'text-text-secondary hover:text-text-primary'
                 }`}
               >
-                <Icon size={14} strokeWidth={2.2} aria-hidden="true" />
-                <span>{label}</span>
+                Daily Tools
               </button>
-            );
-          })}
+              <button
+                type="button"
+                onClick={() => handleGroupChange('wealth')}
+                className={`h-7 rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap ${
+                  toolGroup === 'wealth'
+                    ? 'bg-[#141527] text-white shadow-xs dark:bg-saffron'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                Wealth &amp; Tax
+              </button>
+            </div>
+          </div>
+
+          {/* Scrollable glass tab bar */}
+          <div className="glass-panel no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl p-1.5">
+            {visibleTabs.map(({ id, label, Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTab(id)}
+                  className={`flex h-9 shrink-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap transition-all duration-200 ${
+                    active
+                      ? 'bg-[#141527] text-white shadow-[0_5px_14px_rgba(20,21,39,0.2)] dark:bg-saffron'
+                      : 'text-text-secondary hover:bg-surface-variant hover:text-text-primary'
+                  }`}
+                >
+                  <Icon size={14} strokeWidth={2.2} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* ═══════════════ 1. MONTHLY SPEND STRESS-TEST ═══════════════ */}
@@ -321,19 +478,34 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                     Adjust sliders to test how much you spend and save every month
                   </p>
                 </div>
-                {reminderTotal > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSimFixed(Math.round(reminderTotal));
-                      showToast('Synced bills from Reminders', 'info');
-                    }}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-family-blue/25 bg-family-blue/10 px-3 text-xs font-bold text-family-blue hover:bg-family-blue/18"
-                  >
-                    <RefreshCw size={12} />
-                    <span>Sync Bills ({formatRupees(reminderTotal)})</span>
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {totalIncome > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSimIncome(Math.round(totalIncome));
+                        showToast('Synced income from Cashflow', 'info');
+                      }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-deep-green/25 bg-deep-green/10 px-3 text-xs font-bold text-deep-green hover:bg-deep-green/18"
+                    >
+                      <RefreshCw size={12} />
+                      <span>Use Income</span>
+                    </button>
+                  )}
+                  {reminderTotal > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSimFixed(Math.round(reminderTotal));
+                        showToast('Synced bills from Reminders', 'info');
+                      }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-family-blue/25 bg-family-blue/10 px-3 text-xs font-bold text-family-blue hover:bg-family-blue/18"
+                    >
+                      <RefreshCw size={12} />
+                      <span>Sync Bills ({formatRupees(reminderTotal)})</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <label className="flex flex-col gap-1">
@@ -455,7 +627,10 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                 ) : (
                   <>
                     <Check size={14} />
-                    <span>Apply {formatRupees(stress.totalOut)} as Monthly Budget</span>
+                    <span>
+                      Apply {formatRupees(stress.totalOut)} as{' '}
+                      {isFamilyBudgetTarget ? 'Family' : 'Personal'} Budget
+                    </span>
                   </>
                 )}
               </button>
@@ -577,42 +752,53 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
               </div>
             </div>
 
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const summary = [
-                    'Bill Split Summary',
-                    `Subtotal: ${formatRupees(splitResult.base)}`,
-                    gstPct > 0 ? `GST (${gstPct}%): ${formatRupees(splitResult.gstAmt)}` : null,
-                    tipPct > 0 ? `Tip (${tipPct}%): ${formatRupees(splitResult.tipAmt)}` : null,
-                    `Total: ${formatRupees(splitResult.total)}`,
-                    `Split (${people} people): ${formatRupees(splitResult.perPerson)} each`,
-                  ]
-                    .filter(Boolean)
-                    .join('\n');
-                  void copyText(summary, setSplitCopied);
-                }}
-                className="glass-panel-subtle flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-xs font-bold text-text-primary hover:bg-surface-variant"
-              >
-                {splitCopied ? <Check size={14} className="text-deep-green" /> : <Copy size={14} />}
-                <span>{splitCopied ? 'Copied' : 'Copy Summary'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={splitResult.perPerson <= 0}
-                onClick={() =>
-                  onLogSplitShare(
-                    String(Math.round(splitResult.perPerson * 100) / 100),
-                    `Split bill (${people} people)`
-                  )
-                }
-                className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-saffron text-xs font-bold text-white hover:bg-saffron-dark disabled:opacity-50"
-              >
-                <span>Log My Share</span>
-                <ArrowUpRight size={14} />
-              </button>
-            </div>
+            {(() => {
+              const splitSummary = [
+                'Bill Split Summary',
+                `Subtotal: ${formatRupees(splitResult.base)}`,
+                gstPct > 0 ? `GST (${gstPct}%): ${formatRupees(splitResult.gstAmt)}` : null,
+                tipPct > 0 ? `Tip (${tipPct}%): ${formatRupees(splitResult.tipAmt)}` : null,
+                `Total: ${formatRupees(splitResult.total)}`,
+                `Split (${people} people): ${formatRupees(splitResult.perPerson)} each`,
+              ]
+                .filter(Boolean)
+                .join('\n');
+              return (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void copyText(splitSummary, setSplitCopied)}
+                    className="glass-panel-subtle flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-text-primary hover:bg-surface-variant"
+                  >
+                    {splitCopied ? <Check size={14} className="text-deep-green" /> : <Copy size={14} />}
+                    <span>{splitCopied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(splitSummary)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-deep-green/12 px-3 text-xs font-bold text-deep-green hover:bg-deep-green/20 whitespace-nowrap"
+                  >
+                    <MessageCircle size={14} />
+                    <span>WhatsApp</span>
+                  </a>
+                  <button
+                    type="button"
+                    disabled={splitResult.perPerson <= 0}
+                    onClick={() =>
+                      onLogSplitShare(
+                        String(Math.round(splitResult.perPerson * 100) / 100),
+                        `Split bill (${people} people)`
+                      )
+                    }
+                    className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-saffron px-3 text-xs font-bold text-white hover:bg-saffron-dark disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <span>Log My Share</span>
+                    <ArrowUpRight size={14} />
+                  </button>
+                </div>
+              );
+            })()}
             </section>
 
             <SplitHistoryCard
@@ -761,13 +947,28 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
         {/* ═══════════════ 4. 50/30/20 BUDGET RULE ═══════════════ */}
         {tab === 'rule' && (
           <section className="animate-rise-in glass-panel mx-auto flex w-full max-w-2xl flex-col gap-5 rounded-[24px] p-5">
-            <div>
-              <h2 className="text-base font-bold text-text-primary">
-                50 / 30 / 20 Budget Planner
-              </h2>
-              <p className="text-xs text-text-secondary">
-                Recommended allocation across essentials, lifestyle, and savings
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-text-primary">
+                  50 / 30 / 20 Budget Planner
+                </h2>
+                <p className="text-xs text-text-secondary">
+                  Recommended allocation across essentials, lifestyle, and savings
+                </p>
+              </div>
+              {totalIncome > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTakeHome(String(Math.round(totalIncome)));
+                    showToast('Synced income from Cashflow', 'info');
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-deep-green/25 bg-deep-green/10 px-3 text-xs font-bold text-deep-green hover:bg-deep-green/18"
+                >
+                  <RefreshCw size={12} />
+                  <span>Use Income</span>
+                </button>
+              )}
             </div>
 
             <label className="flex flex-col gap-1">
@@ -819,7 +1020,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
               <div className="glass-dark flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 text-white">
                 <div className="text-xs">
                   <p className="text-white/65">Actual Spend in {monthLabel}</p>
-                  <p className="mt-0.5 text-lg font-extrabold tabular-nums">
+                  <p className="privacy-amt mt-0.5 text-lg font-extrabold tabular-nums">
                     {formatRupees(totalSpent)}{' '}
                     <span className="text-xs font-medium text-white/65">
                       of {formatRupees(rule503020.needs + rule503020.wants)} target spend
@@ -828,15 +1029,18 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={async () => {
-                    const limit = Math.round(rule503020.needs + rule503020.wants);
-                    await setPersonalBudget(Math.min(limit, 10_000_000));
-                    showToast(`Set budget to 80% spend cap (${formatRupees(limit)})`);
-                  }}
+                  onClick={() =>
+                    void applyTargetBudget(
+                      rule503020.needs + rule503020.wants,
+                      '80% spend cap applied'
+                    )
+                  }
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-saffron px-3.5 text-xs font-bold text-white hover:bg-saffron-dark whitespace-nowrap"
                 >
                   <Check size={14} />
-                  <span>Set as Budget</span>
+                  <span>
+                    Set as {isFamilyBudgetTarget ? 'Family' : 'Personal'} Budget
+                  </span>
                 </button>
               </div>
             )}
@@ -916,7 +1120,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                   </h2>
                   <p className="text-xs text-text-secondary tabular-nums">
                     {expenses.length} {expenses.length === 1 ? 'record' : 'records'} ·{' '}
-                    {formatRupees(totalSpent)} in {monthLabel}
+                    <span className="privacy-amt">{formatRupees(totalSpent)}</span> in {monthLabel}
                   </p>
                 </div>
               </div>
@@ -963,10 +1167,116 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                   <Download size={14} />
                   <span>Download CSV Statement</span>
                 </button>
+                <button
+                  type="button"
+                  disabled={expenses.length === 0}
+                  onClick={() => window.print()}
+                  className="glass-panel-subtle flex h-11 items-center justify-center gap-2 rounded-xl text-xs font-bold text-text-primary hover:bg-surface-variant disabled:opacity-50"
+                >
+                  <Printer size={14} />
+                  <span>Print / Save PDF Statement</span>
+                </button>
               </div>
+            </section>
+
+            {/* Custom Date-Range CSV Export */}
+            <section className="no-print glass-panel flex flex-col gap-3 rounded-[24px] p-5 md:col-span-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-family-blue/12 text-family-blue">
+                  <CalendarRange size={18} />
+                </span>
+                <div>
+                  <h2 className="text-base font-bold text-text-primary">
+                    Custom Date-Range Export
+                  </h2>
+                  <p className="text-xs text-text-secondary">
+                    Download quarterly, yearly, or custom date-range CSV reports for {spaceLabel}
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-text-secondary">From</span>
+                  <input
+                    type="date"
+                    value={rangeFrom}
+                    onChange={(e) => setRangeFrom(e.target.value)}
+                    className="glass-input h-10 rounded-xl px-3 text-xs font-bold text-text-primary outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-text-secondary">To</span>
+                  <input
+                    type="date"
+                    value={rangeTo}
+                    onChange={(e) => setRangeTo(e.target.value)}
+                    className="glass-input h-10 rounded-xl px-3 text-xs font-bold text-text-primary outline-none"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={exportingRange}
+                  onClick={() => void handleExportRange()}
+                  className="mt-auto inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-family-blue px-4 text-xs font-bold text-white hover:bg-[#2d74e6] disabled:opacity-50"
+                >
+                  {exportingRange ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Download size={14} />
+                  )}
+                  <span>Export Range CSV</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Print-only statement layout for Save as PDF */}
+            <section className="hidden print:block md:col-span-2">
+              <div className="border-b border-gray-300 pb-3">
+                <h2 className="text-xl font-bold text-black">
+                  Vaulto Statement — {spaceLabel}
+                </h2>
+                <p className="text-xs text-gray-600">
+                  {monthLabel} · {expenses.length} transactions · Total Spent:{' '}
+                  {formatRupees(totalSpent)} · Budget: {formatRupees(currentBudget)}
+                </p>
+              </div>
+              <table className="mt-4 w-full border-collapse text-left text-xs text-black">
+                <thead>
+                  <tr className="border-b border-gray-300">
+                    <th className="py-2 pr-3">Date</th>
+                    <th className="py-2 pr-3">Category</th>
+                    <th className="py-2 pr-3">Note</th>
+                    <th className="py-2 pr-3">Method</th>
+                    <th className="py-2 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {expenses.map((exp) => (
+                    <tr key={exp.id} className="border-b border-gray-100">
+                      <td className="py-1.5 pr-3">
+                        {new Date(exp.date).toISOString().slice(0, 10)}
+                      </td>
+                      <td className="py-1.5 pr-3">{exp.categoryName}</td>
+                      <td className="py-1.5 pr-3">{exp.note || '—'}</td>
+                      <td className="py-1.5 pr-3">{exp.paymentMethod || 'UPI'}</td>
+                      <td className="py-1.5 text-right tabular-nums">
+                        {formatRupees(exp.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </section>
           </div>
         )}
+
+        {/* ═══════════════ WEALTH & TAX CALCULATORS ═══════════════ */}
+        {tab === 'sip' && <SipCalculator />}
+        {tab === 'emergency' && <EmergencyGoalCalculator />}
+        {tab === 'fdrd' && <FdRdCalculator />}
+        {tab === 'tax' && <TaxEstimatorTool />}
+        {tab === 'debt' && <DebtPayoffTool />}
+        {tab === 'unit' && <UnitPriceInflationTool />}
       </main>
     </div>
   );

@@ -23,3 +23,14 @@ export const DEFAULT_CATEGORIES: Category[] = [
 ];
 
 export const MAX_EXPENSE_AMOUNT = 999_999;
+
+export const PAYMENT_METHODS: {
+  id: 'UPI' | 'CASH' | 'CARD' | 'BANK';
+  label: string;
+  color: string;
+}[] = [
+  { id: 'UPI', label: 'UPI', color: '#0FA39A' },
+  { id: 'CASH', label: 'Cash', color: '#1B8A4E' },
+  { id: 'CARD', label: 'Card', color: '#3A86FF' },
+  { id: 'BANK', label: 'Bank', color: '#8B2FC9' },
+];

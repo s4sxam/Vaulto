@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -130,6 +131,41 @@ export const financeRepository = {
     );
   },
 
+  async fetchIncomesForMonth(
+    uid: string,
+    month: number,
+    year: number
+  ): Promise<Income[]> {
+    const path = `users/${uid}/incomes`;
+    const q = query(
+      collection(db, 'users', uid, 'incomes'),
+      where('month', '==', month),
+      where('year', '==', year),
+      limit(100)
+    );
+    try {
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => mapIncome(d.id, d.data()))
+        .sort((a, b) => b.receivedAt - a.receivedAt);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  },
+
+  async fetchAllIncomes(uid: string): Promise<Income[]> {
+    const path = `users/${uid}/incomes`;
+    const q = query(collection(db, 'users', uid, 'incomes'), limit(500));
+    try {
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => mapIncome(d.id, d.data()))
+        .sort((a, b) => b.receivedAt - a.receivedAt);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  },
+
   async addIncome(
     uid: string,
     input: {
@@ -160,6 +196,36 @@ export const financeRepository = {
       await setDoc(doc(db, 'users', uid, 'incomes', id), payload);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  },
+
+  async updateIncome(
+    uid: string,
+    incomeId: string,
+    input: {
+      title: string;
+      amount: number;
+      source: IncomeSource;
+      month: number;
+      year: number;
+      receivedAt: number;
+      note: string;
+    }
+  ): Promise<void> {
+    const path = `users/${uid}/incomes/${incomeId}`;
+    const safeAmount = Math.min(Math.max(Number(input.amount), 1), 100_000_000);
+    try {
+      await updateDoc(doc(db, 'users', uid, 'incomes', incomeId), {
+        title: clampStr(input.title, 40) || 'Income',
+        amount: safeAmount,
+        source: input.source,
+        month: input.month,
+        year: input.year,
+        receivedAt: Math.min(Math.max(input.receivedAt, 1), 4102444800000),
+        note: clampStr(input.note, 100),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
     }
   },
 

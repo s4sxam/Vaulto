@@ -394,3 +394,31 @@ input[type="range"].vaulto-slider::-moz-range-thumb {
   background: #FF8C3A;
   border: 2.5px solid #121526;
 }
+
+/* Privacy Mode — blurs sensitive monetary amounts */
+.privacy-amt {
+  transition: filter 180ms ease, opacity 180ms ease;
+}
+
+.privacy-mode .privacy-amt {
+  filter: blur(8px);
+  user-select: none;
+}
+
+.glass-bar {
+  padding-top: env(safe-area-inset-top);
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+  .glass-bar,
+  .no-print {
+    display: none !important;
+  }
+  .privacy-mode .privacy-amt {
+    filter: none !important;
+  }
+}

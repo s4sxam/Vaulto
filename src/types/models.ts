@@ -12,6 +12,7 @@ export type IncomeSource =
   | 'REFUND'
   | 'GIFT'
   | 'OTHER';
+export type PaymentMethod = 'UPI' | 'CASH' | 'CARD' | 'BANK';
 
 export interface FamilyMemberProfile {
   name: string;
@@ -61,6 +62,7 @@ export interface Expense {
   month: number; // 1-12
   year: number;
   date: number; // epoch ms (spentAt if set, else createdAt)
+  paymentMethod?: PaymentMethod;
 }
 
 export interface Budget {

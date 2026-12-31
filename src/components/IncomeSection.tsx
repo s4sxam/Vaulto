@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  Pencil,
   Plus,
+  Repeat,
   Trash2,
   TrendingDown,
   TrendingUp,
@@ -10,8 +12,37 @@ import {
   X,
 } from 'lucide-react';
 import { useVaulto } from '../context/VaultoContext';
-import { IncomeSource } from '../types/models';
+import { Income, IncomeSource } from '../types/models';
 import { formatDate, formatRupees } from '../utils/formatters';
+
+interface IncomeTemplate {
+  id: string;
+  title: string;
+  amount: number;
+  source: IncomeSource;
+  note: string;
+}
+
+const TEMPLATES_KEY = 'vaulto_income_templates';
+
+function loadTemplates(): IncomeTemplate[] {
+  try {
+    const raw = window.localStorage.getItem(TEMPLATES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveTemplates(list: IncomeTemplate[]): void {
+  try {
+    window.localStorage.setItem(TEMPLATES_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const INCOME_SOURCES: { id: IncomeSource; label: string }[] = [
   { id: 'SALARY', label: 'Salary' },
@@ -22,10 +53,15 @@ const INCOME_SOURCES: { id: IncomeSource; label: string }[] = [
   { id: 'OTHER', label: 'Other' },
 ];
 
+function toDateInput(epochMs: number): string {
+  const d = new Date(epochMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function todayDateInput(month: number, year: number): string {
   const now = new Date();
   if (now.getMonth() + 1 === month && now.getFullYear() === year) {
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    return toDateInput(now.getTime());
   }
   return `${year}-${String(month).padStart(2, '0')}-01`;
 }
@@ -36,14 +72,18 @@ export const IncomeSection: React.FC = () => {
     totalIncome,
     totalSpent,
     netCashflow,
+    savingsRate,
     month,
     year,
     addIncome,
+    updateIncome,
     deleteIncome,
   } = useVaulto();
 
   const [expanded, setExpanded] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [editingIncome, setEditingIncome] = useState<Income | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [source, setSource] = useState<IncomeSource>('SALARY');
@@ -51,9 +91,38 @@ export const IncomeSection: React.FC = () => {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [saveAsTemplate, setSaveAsTemplate] = useState(false);
+  const [templates, setTemplates] = useState<IncomeTemplate[]>(loadTemplates);
+  const [loggingTplId, setLoggingTplId] = useState<string | null>(null);
 
-  const handleOpenForm = () => {
+  useEffect(() => {
+    if (!showForm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowForm(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showForm]);
+
+  const handleOpenCreate = () => {
+    setEditingIncome(null);
+    setTitle('');
+    setAmount('');
+    setSource('SALARY');
     setDateStr(todayDateInput(month, year));
+    setNote('');
+    setSaveAsTemplate(false);
+    setError('');
+    setShowForm(true);
+  };
+
+  const handleOpenEdit = (inc: Income) => {
+    setEditingIncome(inc);
+    setTitle(inc.title);
+    setAmount(String(inc.amount));
+    setSource(inc.source);
+    setDateStr(toDateInput(inc.receivedAt));
+    setNote(inc.note);
     setError('');
     setShowForm(true);
   };
@@ -74,16 +143,44 @@ export const IncomeSection: React.FC = () => {
       y && m && d ? new Date(y, m - 1, d, 12, 0, 0).getTime() : Date.now();
     setSaving(true);
     try {
-      await addIncome({
-        title: title.trim(),
-        amount: amt,
-        source,
-        receivedAt,
-        note: note.trim(),
-      });
+      if (editingIncome) {
+        await updateIncome(editingIncome.id, {
+          title: title.trim(),
+          amount: amt,
+          source,
+          receivedAt,
+          note: note.trim(),
+        });
+      } else {
+        await addIncome({
+          title: title.trim(),
+          amount: amt,
+          source,
+          receivedAt,
+          note: note.trim(),
+        });
+        if (saveAsTemplate) {
+          const next: IncomeTemplate[] = [
+            ...templates.filter(
+              (t) => t.title.toLowerCase() !== title.trim().toLowerCase()
+            ),
+            {
+              id: `tpl_${Date.now()}`,
+              title: title.trim().slice(0, 40),
+              amount: amt,
+              source,
+              note: note.trim().slice(0, 100),
+            },
+          ];
+          setTemplates(next);
+          saveTemplates(next);
+        }
+      }
+      setEditingIncome(null);
       setTitle('');
       setAmount('');
       setNote('');
+      setSaveAsTemplate(false);
       setShowForm(false);
       setExpanded(true);
     } catch {
@@ -91,6 +188,29 @@ export const IncomeSection: React.FC = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleLogTemplate = async (tpl: IncomeTemplate) => {
+    setLoggingTplId(tpl.id);
+    try {
+      const [y, m, d] = todayDateInput(month, year).split('-').map(Number);
+      await addIncome({
+        title: tpl.title,
+        amount: tpl.amount,
+        source: tpl.source,
+        receivedAt: new Date(y, m - 1, d, 12, 0, 0).getTime(),
+        note: tpl.note,
+      });
+      setExpanded(true);
+    } finally {
+      setLoggingTplId(null);
+    }
+  };
+
+  const handleDeleteTemplate = (id: string) => {
+    const next = templates.filter((t) => t.id !== id);
+    setTemplates(next);
+    saveTemplates(next);
   };
 
   const isPositive = netCashflow >= 0;
@@ -106,9 +226,24 @@ export const IncomeSection: React.FC = () => {
             <Wallet size={17} strokeWidth={2.2} />
           </span>
           <div>
-            <h2 className="text-sm font-bold text-text-primary leading-tight">
-              Cashflow &amp; Income
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-bold text-text-primary leading-tight">
+                Cashflow &amp; Income
+              </h2>
+              {savingsRate !== null && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none ${
+                    savingsRate >= 20
+                      ? 'bg-deep-green-container text-deep-green'
+                      : savingsRate >= 0
+                      ? 'bg-saffron-container text-saffron-dark dark:text-saffron-light'
+                      : 'bg-danger-bg text-danger'
+                  }`}
+                >
+                  {savingsRate >= 0 ? `${savingsRate}% saved` : `${Math.abs(savingsRate)}% deficit`}
+                </span>
+              )}
+            </div>
             <p className="text-[11px] font-medium text-text-secondary">
               {incomes.length === 0
                 ? 'Track salary & inflows for real net cashflow'
@@ -120,7 +255,7 @@ export const IncomeSection: React.FC = () => {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={handleOpenForm}
+            onClick={handleOpenCreate}
             className="inline-flex h-8 items-center gap-1 rounded-xl bg-deep-green px-3 text-xs font-bold text-white transition-colors hover:bg-[#15703e]"
           >
             <Plus size={13} strokeWidth={2.5} />
@@ -143,20 +278,20 @@ export const IncomeSection: React.FC = () => {
       <div className="grid grid-cols-3 gap-2">
         <div className="glass-panel-subtle rounded-xl px-3 py-2.5">
           <p className="text-[11px] font-medium text-text-secondary">Income</p>
-          <p className="mt-0.5 text-sm font-extrabold tabular-nums text-deep-green">
+          <p className="privacy-amt mt-0.5 text-sm font-extrabold tabular-nums text-deep-green">
             +{formatRupees(totalIncome)}
           </p>
         </div>
         <div className="glass-panel-subtle rounded-xl px-3 py-2.5">
           <p className="text-[11px] font-medium text-text-secondary">Expenses</p>
-          <p className="mt-0.5 text-sm font-extrabold tabular-nums text-danger">
+          <p className="privacy-amt mt-0.5 text-sm font-extrabold tabular-nums text-danger">
             −{formatRupees(totalSpent)}
           </p>
         </div>
         <div className="glass-panel-subtle rounded-xl px-3 py-2.5">
           <p className="text-[11px] font-medium text-text-secondary">Net Flow</p>
           <p
-            className={`mt-0.5 flex items-center gap-1 text-sm font-extrabold tabular-nums ${
+            className={`privacy-amt mt-0.5 flex items-center gap-1 text-sm font-extrabold tabular-nums ${
               isPositive ? 'text-deep-green' : 'text-danger'
             }`}
           >
@@ -172,6 +307,54 @@ export const IncomeSection: React.FC = () => {
           </p>
         </div>
       </div>
+
+      {/* Recurring income templates (one-tap log per month) */}
+      {templates.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-divider pt-2.5">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-text-secondary">
+            <Repeat size={11} aria-hidden="true" />
+            <span>Recurring:</span>
+          </span>
+          {templates.map((tpl) => {
+            const alreadyLogged = incomes.some(
+              (inc) => inc.title.toLowerCase() === tpl.title.toLowerCase()
+            );
+            return (
+              <div
+                key={tpl.id}
+                className="glass-panel-subtle inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-[11px]"
+              >
+                <span className="font-semibold text-text-primary">{tpl.title}</span>
+                <span className="privacy-amt font-bold tabular-nums text-deep-green">
+                  {formatRupees(tpl.amount)}
+                </span>
+                {alreadyLogged ? (
+                  <span className="rounded bg-deep-green-container px-1.5 py-0.5 text-[10px] font-bold text-deep-green">
+                    Logged
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={loggingTplId === tpl.id}
+                    onClick={() => void handleLogTemplate(tpl)}
+                    className="rounded-md bg-deep-green px-2 py-0.5 text-[10px] font-bold text-white hover:bg-[#15703e] disabled:opacity-50"
+                  >
+                    {loggingTplId === tpl.id ? '...' : 'Log'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleDeleteTemplate(tpl.id)}
+                  aria-label={`Remove ${tpl.title} template`}
+                  className="text-text-secondary/60 hover:text-danger"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Inline income list */}
       {expanded && incomes.length > 0 && (
@@ -191,29 +374,64 @@ export const IncomeSection: React.FC = () => {
                   {inc.note ? ` · ${inc.note}` : ''}
                 </p>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="text-xs font-extrabold tabular-nums text-deep-green">
-                  +{formatRupees(inc.amount)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => deleteIncome(inc.id)}
-                  aria-label={`Delete ${inc.title}`}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-text-secondary/60 hover:bg-danger-bg hover:text-danger"
-                >
-                  <Trash2 size={13} />
-                </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {confirmDeleteId === inc.id ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded-lg bg-surface-variant px-2 py-1 text-[11px] font-semibold text-text-secondary"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void deleteIncome(inc.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      className="rounded-lg bg-danger px-2 py-1 text-[11px] font-bold text-white"
+                    >
+                      Delete
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="privacy-amt text-xs font-extrabold tabular-nums text-deep-green">
+                      +{formatRupees(inc.amount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEdit(inc)}
+                      aria-label={`Edit ${inc.title}`}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-text-secondary/60 hover:bg-saffron-container hover:text-saffron-dark"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(inc.id)}
+                      aria-label={`Delete ${inc.title}`}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-text-secondary/60 hover:bg-danger-bg hover:text-danger"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Add Income modal */}
+      {/* Add / Edit Income modal */}
       {showForm && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
           onClick={() => setShowForm(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingIncome ? 'Edit Income' : 'Log Income'}
         >
           <form
             onSubmit={handleSubmit}
@@ -221,7 +439,9 @@ export const IncomeSection: React.FC = () => {
             className="glass-panel animate-modal-in flex w-full max-w-md flex-col gap-3.5 rounded-[26px] p-5"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-text-primary">Log Income</h3>
+              <h3 className="text-base font-bold text-text-primary">
+                {editingIncome ? 'Edit Income' : 'Log Income'}
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowForm(false)}
@@ -236,6 +456,7 @@ export const IncomeSection: React.FC = () => {
               <span className="text-xs font-semibold text-text-secondary">Title</span>
               <input
                 type="text"
+                autoFocus
                 maxLength={40}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -304,6 +525,19 @@ export const IncomeSection: React.FC = () => {
               </label>
             </div>
 
+            {!editingIncome && (
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-deep-green-container/40 px-3 py-2 text-xs font-semibold text-text-primary">
+                <input
+                  type="checkbox"
+                  checked={saveAsTemplate}
+                  onChange={(e) => setSaveAsTemplate(e.target.checked)}
+                  className="h-4 w-4 accent-deep-green"
+                />
+                <Repeat size={13} className="text-deep-green" aria-hidden="true" />
+                <span>Save as recurring template for one-tap logging next month</span>
+              </label>
+            )}
+
             {error && <p className="text-xs font-semibold text-danger">{error}</p>}
 
             <button
@@ -311,7 +545,11 @@ export const IncomeSection: React.FC = () => {
               disabled={saving}
               className="mt-1 h-11 w-full rounded-xl bg-deep-green text-sm font-bold text-white transition-colors hover:bg-[#15703e] disabled:opacity-50"
             >
-              {saving ? 'Saving...' : 'Save Income'}
+              {saving
+                ? 'Saving...'
+                : editingIncome
+                ? 'Update Income'
+                : 'Save Income'}
             </button>
           </form>
         </div>
