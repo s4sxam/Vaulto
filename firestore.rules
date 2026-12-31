@@ -267,7 +267,7 @@ service cloud.firestore {
           incoming().id == catId;
 
         allow update: if false;
-        allow delete: if isValidId(userId) && isValidId(catId) && isOwner(userId);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(catId) && isOwner(userId);
       }
 
       // Bill, EMI & custom payment reminders subcollection
@@ -295,7 +295,7 @@ service cloud.firestore {
             'categoryName', 'categoryEmoji', 'note', 'lastPaidMonth'
           ]);
 
-        allow delete: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(reminderId) && isOwner(userId);
       }
 
       // Future buy plans subcollection
@@ -324,7 +324,7 @@ service cloud.firestore {
             'note', 'purchased'
           ]);
 
-        allow delete: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(planId) && isOwner(userId);
       }
 
       // Income entries subcollection
@@ -351,7 +351,7 @@ service cloud.firestore {
             'title', 'amount', 'source', 'month', 'year', 'receivedAt', 'note'
           ]);
 
-        allow delete: if isValidId(userId) && isValidId(incomeId) && isOwner(userId);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(incomeId) && isOwner(userId);
       }
 
       // Per-category monthly budget caps subcollection
@@ -374,7 +374,7 @@ service cloud.firestore {
           incoming().id == existing().id &&
           incoming().diff(existing()).affectedKeys().hasOnly(['categoryName', 'limit']);
 
-        allow delete: if isValidId(userId) && isValidId(catBudgetId) && isOwner(userId);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(catBudgetId) && isOwner(userId);
       }
 
       // Split-bill history and who-owes-who tracker
@@ -401,7 +401,7 @@ service cloud.firestore {
             'title', 'totalAmount', 'paidBy', 'participants'
           ]);
 
-        allow delete: if isValidId(userId) && isValidId(splitId) && isOwner(userId);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(splitId) && isOwner(userId);
       }
     }
 
@@ -502,7 +502,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ── Expenses (Immutable once created) ───────────────────────────────────
+    // ── Expenses (Personal and shared family expenses, owner-editable) ───────
     match /expenses/{expenseId} {
       allow get: if isValidId(expenseId) && isSignedIn() && resource != null && (
         existing().userId == request.auth.uid ||
@@ -536,8 +536,8 @@ service cloud.firestore {
           'categoryId', 'categoryName', 'categoryEmoji', 'amount', 'note', 'month', 'year', 'spentAt', 'paymentMethod'
         ]);
 
-      allow delete: if isValidId(expenseId) &&
-        isSignedIn() &&
+      allow delete: if isVerified() &&
+        isValidId(expenseId) &&
         existing().userId == request.auth.uid;
     }
   }

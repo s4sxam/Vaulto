@@ -9,8 +9,8 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-// Pass firestoreDatabaseId explicitly for provisioned Enterprise Firestore instance
-// and auto-detect long polling so preview iframes/proxies don't fail WebChannel handshakes.
+// Pass firestoreDatabaseId explicitly for the provisioned Enterprise Firestore instance
+// and enable auto-detected long polling for reliable iframe/proxy connectivity.
 export const db = initializeFirestore(
   app,
   {
@@ -19,6 +19,7 @@ export const db = initializeFirestore(
   },
   firebaseConfig.firestoreDatabaseId
 );
+
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

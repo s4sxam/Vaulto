@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user profile with avatar emoji and optional shared family ID.",
+      "description": "Authenticated user profile with avatar icon key and optional shared family ID.",
       "type": "object",
       "properties": {
         "uid": {
@@ -39,7 +39,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 16,
-          "description": "Selected avatar emoji."
+          "description": "Selected avatar icon key."
         },
         "createdAt": {
           "type": "string",
@@ -116,7 +116,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 16,
-          "description": "Category emoji icon."
+          "description": "Category icon key."
         },
         "colorHex": {
           "type": "string",
@@ -210,7 +210,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 16,
-          "description": "Avatar emoji snapshot of the author."
+          "description": "Avatar icon key snapshot of the author."
         },
         "categoryId": {
           "type": "string",
@@ -229,7 +229,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 16,
-          "description": "Category emoji snapshot."
+          "description": "Category icon key snapshot."
         },
         "amount": {
           "type": "number",
