@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useVaulto } from '../../context/VaultoContext';
+import { calculateFdRd, calculateSipOrLumpSum } from '../../domain/calculators';
 import { formatRupees } from '../../utils/formatters';
 
 const TOOLTIP_STYLE = {
@@ -37,38 +38,10 @@ export const SipCalculator: React.FC = () => {
   const [rate, setRate] = useState('12');
   const [years, setYears] = useState(10);
 
-  const result = useMemo(() => {
-    const p = Math.max(Number(amount) || 0, 0);
-    const annual = Math.max(Number(rate) || 0, 0) / 100;
-    const r = annual / 12;
-    const points: { year: string; invested: number; value: number }[] = [];
-
-    for (let y = 1; y <= years; y++) {
-      const n = y * 12;
-      if (mode === 'sip') {
-        const invested = p * n;
-        const val =
-          r === 0 ? invested : p * ((Math.pow(1 + r, n) - 1) / r) * (1 + r);
-        points.push({
-          year: `Y${y}`,
-          invested: Math.round(invested),
-          value: Math.round(val),
-        });
-      } else {
-        const val = p * Math.pow(1 + annual, y);
-        points.push({
-          year: `Y${y}`,
-          invested: Math.round(p),
-          value: Math.round(val),
-        });
-      }
-    }
-
-    const last = points[points.length - 1] ?? { invested: 0, value: 0 };
-    const returns = Math.max(last.value - last.invested, 0);
-    const multiplier = last.invested > 0 ? last.value / last.invested : 0;
-    return { invested: last.invested, total: last.value, returns, multiplier, points };
-  }, [mode, amount, rate, years]);
+  const result = useMemo(
+    () => calculateSipOrLumpSum(mode, Number(amount) || 0, Number(rate) || 0, years),
+    [mode, amount, rate, years]
+  );
 
   return (
     <div className="animate-rise-in grid grid-cols-1 gap-5 md:grid-cols-12">
@@ -484,30 +457,17 @@ export const FdRdCalculator: React.FC = () => {
   const [tenureMonths, setTenureMonths] = useState('24');
   const [compounding, setCompounding] = useState<'4' | '12' | '1'>('4');
 
-  const res = useMemo(() => {
-    const p = Math.max(Number(amount) || 0, 0);
-    const r = Math.max(Number(rate) || 0, 0) / 100;
-    const nMonths = Math.max(Math.round(Number(tenureMonths) || 0), 1);
-    const tYears = nMonths / 12;
-
-    if (kind === 'fd') {
-      const k = Number(compounding);
-      const maturity = p * Math.pow(1 + r / k, k * tYears);
-      const interest = Math.max(maturity - p, 0);
-      return { invested: p, interest, maturity };
-    }
-
-    // Standard Indian RD formula (quarterly compounding by default)
-    const k = Number(compounding);
-    let maturity = 0;
-    for (let i = 0; i < nMonths; i++) {
-      const remainingYears = (nMonths - i) / 12;
-      maturity += p * Math.pow(1 + r / k, k * remainingYears);
-    }
-    const invested = p * nMonths;
-    const interest = Math.max(maturity - invested, 0);
-    return { invested, interest, maturity };
-  }, [kind, amount, rate, tenureMonths, compounding]);
+  const res = useMemo(
+    () =>
+      calculateFdRd(
+        kind,
+        Number(amount) || 0,
+        Number(rate) || 0,
+        Number(tenureMonths) || 1,
+        Number(compounding)
+      ),
+    [kind, amount, rate, tenureMonths, compounding]
+  );
 
   const chartData = [
     { name: 'Deposited', value: Math.round(res.invested), color: '#3A86FF' },

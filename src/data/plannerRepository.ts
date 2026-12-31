@@ -19,8 +19,8 @@ import {
   Reminder,
   ReminderFrequency,
 } from '../types/models';
+import { assertValidAmount } from '../domain/money';
 import {
-  clampCurrency,
   clampInt,
   clampStr,
   isValidFirestoreId,
@@ -78,6 +78,24 @@ function mapReminder(id: string, data: Record<string, unknown>): Reminder {
     note: typeof data.note === 'string' ? data.note : '',
     lastPaidMonth:
       typeof data.lastPaidMonth === 'string' ? data.lastPaidMonth : '',
+    ...(typeof data.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dueDate)
+      ? { dueDate: data.dueDate }
+      : {}),
+    ...(Array.isArray(data.paidOccurrenceKeys)
+      ? {
+          paidOccurrenceKeys: data.paidOccurrenceKeys
+            .filter((k): k is string => typeof k === 'string' && k.length <= 20)
+            .slice(-60),
+        }
+      : {}),
+    ...(Array.isArray(data.skippedOccurrenceKeys)
+      ? {
+          skippedOccurrenceKeys: data.skippedOccurrenceKeys
+            .filter((k): k is string => typeof k === 'string' && k.length <= 20)
+            .slice(-60),
+        }
+      : {}),
+    ...(typeof data.completed === 'boolean' ? { completed: data.completed } : {}),
     createdAt: toEpochMs(data.createdAt),
   };
 }
@@ -145,7 +163,11 @@ export const plannerRepository = {
   ): Promise<void> {
     const id = generateId();
     const path = `users/${uid}/reminders/${id}`;
-    const safeAmount = clampCurrency(input.amount, 1, 10_000_000, 1);
+    const safeAmount = assertValidAmount(input.amount, {
+      min: 0.01,
+      max: 10_000_000,
+      label: 'Reminder amount',
+    });
     const safeDay = clampInt(input.dueDay, 1, 31, 1);
     const payload = {
       id,
@@ -185,6 +207,39 @@ export const plannerRepository = {
     }
   },
 
+  async setReminderOccurrenceState(
+    uid: string,
+    reminderId: string,
+    patch: {
+      lastPaidMonth: string;
+      paidOccurrenceKeys: string[];
+      skippedOccurrenceKeys: string[];
+      completed: boolean;
+    }
+  ): Promise<void> {
+    if (!isValidFirestoreId(reminderId)) return;
+    const path = `users/${uid}/reminders/${reminderId}`;
+    const validLegacyKey = /^(([1-9]|1[0-2])-[0-9]{4})?$/.test(patch.lastPaidMonth)
+      ? patch.lastPaidMonth
+      : '';
+    const safePaid = patch.paidOccurrenceKeys
+      .filter((k) => typeof k === 'string' && /^[a-zA-Z0-9_-]{1,20}$/.test(k))
+      .slice(-60);
+    const safeSkipped = patch.skippedOccurrenceKeys
+      .filter((k) => typeof k === 'string' && /^[a-zA-Z0-9_-]{1,20}$/.test(k))
+      .slice(-60);
+    try {
+      await updateDoc(doc(db, 'users', uid, 'reminders', reminderId), {
+        lastPaidMonth: validLegacyKey,
+        paidOccurrenceKeys: safePaid,
+        skippedOccurrenceKeys: safeSkipped,
+        completed: Boolean(patch.completed),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
   async updateReminder(
     uid: string,
     reminderId: string,
@@ -200,7 +255,11 @@ export const plannerRepository = {
   ): Promise<void> {
     if (!isValidFirestoreId(reminderId)) return;
     const path = `users/${uid}/reminders/${reminderId}`;
-    const safeAmount = clampCurrency(input.amount, 1, 10_000_000, 1);
+    const safeAmount = assertValidAmount(input.amount, {
+      min: 0.01,
+      max: 10_000_000,
+      label: 'Reminder amount',
+    });
     const safeDay = clampInt(input.dueDay, 1, 31, 1);
     try {
       await updateDoc(doc(db, 'users', uid, 'reminders', reminderId), {
@@ -273,9 +332,21 @@ export const plannerRepository = {
   ): Promise<void> {
     const id = generateId();
     const path = `users/${uid}/plans/${id}`;
-    const safeTarget = clampCurrency(input.targetAmount, 1, 100_000_000, 1);
-    const safeSaved = clampCurrency(input.savedAmount, 0, 100_000_000, 0);
-    const safeMonthly = clampCurrency(input.monthlySave, 0, 10_000_000, 0);
+    const safeTarget = assertValidAmount(input.targetAmount, {
+      min: 1,
+      max: 100_000_000,
+      label: 'Target amount',
+    });
+    const safeSaved = assertValidAmount(input.savedAmount, {
+      min: 0,
+      max: 100_000_000,
+      label: 'Saved amount',
+    });
+    const safeMonthly = assertValidAmount(input.monthlySave, {
+      min: 0,
+      max: 10_000_000,
+      label: 'Monthly save amount',
+    });
     const safeDate = /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.targetDate)
       ? input.targetDate
       : '';
@@ -307,7 +378,11 @@ export const plannerRepository = {
   ): Promise<void> {
     if (!isValidFirestoreId(planId)) return;
     const path = `users/${uid}/plans/${planId}`;
-    const safeSaved = clampCurrency(savedAmount, 0, 100_000_000, 0);
+    const safeSaved = assertValidAmount(savedAmount, {
+      min: 0,
+      max: 100_000_000,
+      label: 'Saved amount',
+    });
     try {
       await updateDoc(doc(db, 'users', uid, 'plans', planId), {
         savedAmount: safeSaved,
@@ -329,7 +404,11 @@ export const plannerRepository = {
       purchased: Boolean(purchased),
     };
     if (typeof savedAmount === 'number') {
-      patch.savedAmount = clampCurrency(savedAmount, 0, 100_000_000, 0);
+      patch.savedAmount = assertValidAmount(savedAmount, {
+        min: 0,
+        max: 100_000_000,
+        label: 'Saved amount',
+      });
     }
     try {
       await updateDoc(doc(db, 'users', uid, 'plans', planId), patch);
@@ -355,9 +434,21 @@ export const plannerRepository = {
   ): Promise<void> {
     if (!isValidFirestoreId(planId)) return;
     const path = `users/${uid}/plans/${planId}`;
-    const safeTarget = clampCurrency(input.targetAmount, 1, 100_000_000, 1);
-    const safeSaved = clampCurrency(input.savedAmount, 0, 100_000_000, 0);
-    const safeMonthly = clampCurrency(input.monthlySave, 0, 10_000_000, 0);
+    const safeTarget = assertValidAmount(input.targetAmount, {
+      min: 1,
+      max: 100_000_000,
+      label: 'Target amount',
+    });
+    const safeSaved = assertValidAmount(input.savedAmount, {
+      min: 0,
+      max: 100_000_000,
+      label: 'Saved amount',
+    });
+    const safeMonthly = assertValidAmount(input.monthlySave, {
+      min: 0,
+      max: 10_000_000,
+      label: 'Monthly save amount',
+    });
     const safeDate = /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.targetDate)
       ? input.targetDate
       : '';

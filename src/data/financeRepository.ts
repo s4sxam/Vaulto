@@ -22,8 +22,8 @@ import {
   SplitParticipant,
   SplitRecord,
 } from '../types/models';
+import { assertValidAmount, validateAndReconcileSplit } from '../domain/money';
 import {
-  clampCurrency,
   clampInt,
   clampStr,
   isValidFirestoreId,
@@ -209,7 +209,11 @@ export const financeRepository = {
   ): Promise<void> {
     const id = generateId();
     const path = `users/${uid}/incomes/${id}`;
-    const safeAmount = clampCurrency(input.amount, 1, 100_000_000, 1);
+    const safeAmount = assertValidAmount(input.amount, {
+      min: 0.01,
+      max: 100_000_000,
+      label: 'Income amount',
+    });
     const safeSource = VALID_SOURCES.includes(input.source) ? input.source : 'OTHER';
     const payload = {
       id,
@@ -244,7 +248,11 @@ export const financeRepository = {
   ): Promise<void> {
     if (!isValidFirestoreId(incomeId)) return;
     const path = `users/${uid}/incomes/${incomeId}`;
-    const safeAmount = clampCurrency(input.amount, 1, 100_000_000, 1);
+    const safeAmount = assertValidAmount(input.amount, {
+      min: 0.01,
+      max: 100_000_000,
+      label: 'Income amount',
+    });
     const safeSource = VALID_SOURCES.includes(input.source) ? input.source : 'OTHER';
     try {
       await updateDoc(doc(db, 'users', uid, 'incomes', incomeId), {
@@ -301,7 +309,11 @@ export const financeRepository = {
   ): Promise<void> {
     const id = safeCategoryBudgetId(categoryName);
     const path = `users/${uid}/categoryBudgets/${id}`;
-    const safeLimit = clampCurrency(limitAmount, 1, 10_000_000, 1);
+    const safeLimit = assertValidAmount(limitAmount, {
+      min: 1,
+      max: 10_000_000,
+      label: 'Category budget limit',
+    });
     const payload = {
       id,
       categoryName: clampStr(categoryName, 30) || 'Other',
@@ -356,14 +368,19 @@ export const financeRepository = {
       participants: SplitParticipant[];
     }
   ): Promise<void> {
-    const safeParticipants = sanitizeSplitParticipants(input.participants);
-    if (safeParticipants.length === 0) {
-      throw new Error('Add at least one participant to save a split.');
-    }
+    const safeTotal = assertValidAmount(input.totalAmount, {
+      min: 0.01,
+      max: 10_000_000,
+      label: 'Split total',
+    });
+    const safeParticipants = validateAndReconcileSplit(
+      safeTotal,
+      input.participants,
+      'INR'
+    );
 
     const id = generateId();
     const path = `users/${uid}/splits/${id}`;
-    const safeTotal = clampCurrency(input.totalAmount, 1, 10_000_000, 1);
 
     const payload = {
       id,

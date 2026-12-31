@@ -1,22 +1,84 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { BottomDock } from './components/BottomDock';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GlassToast } from './components/GlassToast';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { VaultoProvider, useVaulto } from './context/VaultoContext';
-import { AddExpenseScreen } from './screens/AddExpenseScreen';
-import { AnalyticsScreen } from './screens/AnalyticsScreen';
-import { FamilyScreen } from './screens/FamilyScreen';
-import { FamilySetupScreen } from './screens/FamilySetupScreen';
-import { HomeScreen } from './screens/HomeScreen';
-import { LoginScreen } from './screens/LoginScreen';
-import { PlannerScreen } from './screens/PlannerScreen';
-import { ProfileSetupScreen } from './screens/ProfileSetupScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
-import { ToolsScreen } from './screens/ToolsScreen';
 import { AppRoute, Expense, SpaceType } from './types/models';
 import { countActionableReminders } from './utils/reminderStatus';
+
+const AddExpenseScreen = lazy(() =>
+  import('./screens/AddExpenseScreen').then((m) => ({ default: m.AddExpenseScreen }))
+);
+const AnalyticsScreen = lazy(() =>
+  import('./screens/AnalyticsScreen').then((m) => ({ default: m.AnalyticsScreen }))
+);
+const FamilyScreen = lazy(() =>
+  import('./screens/FamilyScreen').then((m) => ({ default: m.FamilyScreen }))
+);
+const FamilySetupScreen = lazy(() =>
+  import('./screens/FamilySetupScreen').then((m) => ({ default: m.FamilySetupScreen }))
+);
+const HomeScreen = lazy(() =>
+  import('./screens/HomeScreen').then((m) => ({ default: m.HomeScreen }))
+);
+const LoginScreen = lazy(() =>
+  import('./screens/LoginScreen').then((m) => ({ default: m.LoginScreen }))
+);
+const PlannerScreen = lazy(() =>
+  import('./screens/PlannerScreen').then((m) => ({ default: m.PlannerScreen }))
+);
+const ProfileSetupScreen = lazy(() =>
+  import('./screens/ProfileSetupScreen').then((m) => ({ default: m.ProfileSetupScreen }))
+);
+const SettingsScreen = lazy(() =>
+  import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
+);
+const ToolsScreen = lazy(() =>
+  import('./screens/ToolsScreen').then((m) => ({ default: m.ToolsScreen }))
+);
+
+const ROUTE_TO_HASH: Record<AppRoute, string> = {
+  login: '#/login',
+  profile_setup: '#/profile-setup',
+  family_setup: '#/family-setup',
+  home: '#/home',
+  family: '#/family',
+  planner: '#/planner',
+  add_expense: '#/add',
+  analytics: '#/analytics',
+  tools: '#/tools',
+  settings: '#/settings',
+};
+
+const HASH_TO_ROUTE = new Map<string, AppRoute>(
+  Object.entries(ROUTE_TO_HASH).map(([r, h]) => [h, r as AppRoute])
+);
+
+const AUTH_SCOPED_APP_ROUTES: ReadonlySet<AppRoute> = new Set([
+  'home',
+  'family',
+  'planner',
+  'add_expense',
+  'analytics',
+  'tools',
+  'settings',
+]);
+
+function readInitialHashRoute(): AppRoute | null {
+  if (typeof window === 'undefined') return null;
+  return HASH_TO_ROUTE.get(window.location.hash) ?? null;
+}
+
+const ScreenFallback: React.FC = () => (
+  <div className="flex min-h-[60vh] items-center justify-center">
+    <div className="glass-panel flex items-center gap-2.5 rounded-2xl px-5 py-3">
+      <Loader2 className="h-4 w-4 animate-spin text-saffron" />
+      <span className="text-xs font-semibold text-text-secondary">Loading...</span>
+    </div>
+  </div>
+);
 
 const VaultoRouter: React.FC = () => {
   const {
@@ -48,6 +110,7 @@ const VaultoRouter: React.FC = () => {
     [reminders]
   );
 
+  // Sync authoritative auth/onboarding state -> route (respecting valid deep-link hashes)
   useEffect(() => {
     if (authLoading || familyLoading) return;
     if (!firebaseUser || !profile) {
@@ -59,11 +122,13 @@ const VaultoRouter: React.FC = () => {
       return;
     }
     if (family || familySkipped || profile.familyId) {
-      setRoute((prev) =>
-        prev === 'login' || prev === 'profile_setup' || prev === 'family_setup'
-          ? 'home'
-          : prev
-      );
+      setRoute((prev) => {
+        if (prev === 'login' || prev === 'profile_setup' || prev === 'family_setup') {
+          const hashTarget = readInitialHashRoute();
+          return hashTarget && AUTH_SCOPED_APP_ROUTES.has(hashTarget) ? hashTarget : 'home';
+        }
+        return prev;
+      });
       return;
     }
     setRoute((prev) =>
@@ -71,21 +136,49 @@ const VaultoRouter: React.FC = () => {
     );
   }, [authLoading, familyLoading, firebaseUser, profile, family, familySkipped]);
 
-  const navigate = (target: AppRoute) => {
-    if (target === 'add_expense') {
-      setDraftExpense({ amount: '', note: '' });
-      setEditingExpense(null);
-      setExpenseReturnRoute(
-        route === 'family' || route === 'tools' || route === 'planner' || route === 'analytics'
-          ? route
-          : 'home'
-      );
-    } else if (target === 'settings' && route !== 'settings' && route !== 'add_expense') {
-      setSettingsReturnRoute(route);
+  // Push route changes into location hash for Back/Forward navigation
+  useEffect(() => {
+    if (authLoading || familyLoading || typeof window === 'undefined') return;
+    const desired = ROUTE_TO_HASH[route];
+    if (window.location.hash !== desired) {
+      window.history.replaceState(null, '', desired);
     }
-    setRoute(target);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [route, authLoading, familyLoading]);
+
+  // Listen to browser Back/Forward hash changes safely within authorized routes
+  useEffect(() => {
+    const onHashChange = () => {
+      if (!firebaseUser || !profile?.profileCompleted) return;
+      const target = readInitialHashRoute();
+      if (target && AUTH_SCOPED_APP_ROUTES.has(target)) {
+        setRoute(target);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [firebaseUser, profile?.profileCompleted]);
+
+  const navigate = useCallback(
+    (target: AppRoute) => {
+      if (target === 'add_expense') {
+        setDraftExpense({ amount: '', note: '' });
+        setEditingExpense(null);
+        setExpenseReturnRoute(
+          route === 'family' || route === 'tools' || route === 'planner' || route === 'analytics'
+            ? route
+            : 'home'
+        );
+      } else if (target === 'settings' && route !== 'settings' && route !== 'add_expense') {
+        setSettingsReturnRoute(route);
+      }
+      if (typeof window !== 'undefined' && window.location.hash !== ROUTE_TO_HASH[target]) {
+        window.history.pushState(null, '', ROUTE_TO_HASH[target]);
+      }
+      setRoute(target);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [route]
+  );
 
   if (authLoading || (firebaseUser && familyLoading)) {
     return (
@@ -233,7 +326,7 @@ const VaultoRouter: React.FC = () => {
       />
 
       <div key={route} className="relative z-10">
-        {renderScreen()}
+        <Suspense fallback={<ScreenFallback />}>{renderScreen()}</Suspense>
       </div>
 
       {showDock && (

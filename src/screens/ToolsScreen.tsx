@@ -53,6 +53,7 @@ import {
   downloadExpensesCsv,
   downloadRangeExpensesCsv,
 } from '../utils/export';
+import { formatCalendarDate } from '../domain/dates';
 import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { formatMonthYear, formatRupees } from '../utils/formatters';
 
@@ -147,9 +148,9 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   const [rangeFrom, setRangeFrom] = useState(() => {
     const d = new Date();
     d.setMonth(d.getMonth() - 2, 1);
-    return d.toISOString().slice(0, 10);
+    return formatCalendarDate(d);
   });
-  const [rangeTo, setRangeTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rangeTo, setRangeTo] = useState(() => formatCalendarDate(new Date()));
   const [exportingRange, setExportingRange] = useState(false);
 
   const visibleTabs = toolGroup === 'daily' ? DAILY_TABS : WEALTH_TABS;
@@ -1261,7 +1262,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                   {expenses.map((exp) => (
                     <tr key={exp.id} className="border-b border-gray-100">
                       <td className="py-1.5 pr-3">
-                        {new Date(exp.date).toISOString().slice(0, 10)}
+                        {formatCalendarDate(exp.date)}
                       </td>
                       <td className="py-1.5 pr-3">{exp.categoryName}</td>
                       <td className="py-1.5 pr-3">{exp.note || '—'}</td>

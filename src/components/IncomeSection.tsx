@@ -25,11 +25,14 @@ interface IncomeTemplate {
   note: string;
 }
 
-const TEMPLATES_KEY = 'vaulto_income_templates';
+function templatesKey(uid: string): string {
+  return `vaulto_income_templates_${uid}`;
+}
 
-function loadTemplates(): IncomeTemplate[] {
+function loadTemplates(uid?: string | null): IncomeTemplate[] {
+  if (!uid) return [];
   try {
-    const raw = window.localStorage.getItem(TEMPLATES_KEY);
+    const raw = window.localStorage.getItem(templatesKey(uid));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -67,9 +70,10 @@ function loadTemplates(): IncomeTemplate[] {
   }
 }
 
-function saveTemplates(list: IncomeTemplate[]): void {
+function saveTemplates(uid: string | null | undefined, list: IncomeTemplate[]): void {
+  if (!uid) return;
   try {
-    window.localStorage.setItem(TEMPLATES_KEY, JSON.stringify(list));
+    window.localStorage.setItem(templatesKey(uid), JSON.stringify(list));
   } catch {
     // ignore storage errors
   }
@@ -104,6 +108,7 @@ function todayDateInput(month: number, year: number): string {
 
 export const IncomeSection: React.FC = () => {
   const {
+    firebaseUser,
     incomes,
     totalIncome,
     totalSpent,
@@ -116,6 +121,7 @@ export const IncomeSection: React.FC = () => {
     deleteIncome,
     showToast,
   } = useVaulto();
+  const uid = firebaseUser?.uid ?? null;
 
   const [expanded, setExpanded] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -129,8 +135,12 @@ export const IncomeSection: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
-  const [templates, setTemplates] = useState<IncomeTemplate[]>(loadTemplates);
+  const [templates, setTemplates] = useState<IncomeTemplate[]>(() => loadTemplates(uid));
   const [loggingTplId, setLoggingTplId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTemplates(loadTemplates(uid));
+  }, [uid]);
 
   useEffect(() => {
     if (!showForm) return;
@@ -212,7 +222,7 @@ export const IncomeSection: React.FC = () => {
             },
           ];
           setTemplates(next);
-          saveTemplates(next);
+          saveTemplates(uid, next);
         }
       }
       setEditingIncome(null);
@@ -251,7 +261,7 @@ export const IncomeSection: React.FC = () => {
   const handleDeleteTemplate = (id: string) => {
     const next = templates.filter((t) => t.id !== id);
     setTemplates(next);
-    saveTemplates(next);
+    saveTemplates(uid, next);
   };
 
   const isPositive = netCashflow >= 0;

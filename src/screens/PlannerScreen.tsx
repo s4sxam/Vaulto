@@ -23,9 +23,13 @@ import {
   Reminder,
   ReminderFrequency,
 } from '../types/models';
+import { sumAmounts } from '../domain/money';
 import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { formatRupees } from '../utils/formatters';
-import { getReminderStatus } from '../utils/reminderStatus';
+import {
+  getReminderMonthlyEquivalent,
+  getReminderStatus,
+} from '../utils/reminderStatus';
 
 type PlannerTab = 'reminders' | 'plans';
 type PlanFilter = 'active' | 'high' | 'purchased' | 'all';
@@ -94,20 +98,24 @@ export const PlannerScreen: React.FC = () => {
 
   const reminderSummary = useMemo(() => {
     const now = new Date();
-    let totalMonthly = 0;
-    let unpaidAmount = 0;
+    const monthlyEquivList: number[] = [];
+    const unpaidList: number[] = [];
     let dueSoonCount = 0;
     for (const r of reminders) {
-      totalMonthly += r.amount;
+      monthlyEquivList.push(getReminderMonthlyEquivalent(r));
       const st = getReminderStatus(r, now);
-      if (!st.isPaid) {
-        unpaidAmount += r.amount;
+      if (!st.isPaid && !st.isSkipped) {
+        unpaidList.push(r.amount);
         if (st.state === 'overdue' || st.state === 'today' || st.state === 'soon') {
           dueSoonCount += 1;
         }
       }
     }
-    return { totalMonthly, unpaidAmount, dueSoonCount };
+    return {
+      totalMonthly: sumAmounts(monthlyEquivList),
+      unpaidAmount: sumAmounts(unpaidList),
+      dueSoonCount,
+    };
   }, [reminders]);
 
   const planSummary = useMemo(() => {

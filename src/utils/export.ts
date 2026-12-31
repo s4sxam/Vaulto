@@ -1,10 +1,15 @@
+import { formatCalendarDate } from '../domain/dates';
+import { sumAmounts } from '../domain/money';
 import { Expense, SpaceType } from '../types/models';
 import { formatMonthYear, formatRupees } from './formatters';
 
-function escapeCsv(value: string | number): string {
+export function escapeCsv(value: string | number): string {
   const str = String(value);
-  // Neutralize formula injection in spreadsheet apps
-  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  // Neutralize formula injection in spreadsheet apps (including leading whitespace variants)
+  const trimmedStart = str.replace(/^[ \t\u00A0]+/, '');
+  const isFormulaTrigger =
+    /^[=+\-@\t\r]/.test(str) || /^[=+\-@]/.test(trimmedStart);
+  const safe = isFormulaTrigger ? `'${str}` : str;
   if (/[",\n\r]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
@@ -17,15 +22,16 @@ export function downloadExpensesCsv(params: {
   spaceLabel: string;
   month: number;
   year: number;
+  timeZone?: string;
 }): void {
-  const { expenses, spaceType, spaceLabel, month, year } = params;
+  const { expenses, spaceType, spaceLabel, month, year, timeZone } = params;
   const headers = ['Date', 'Category', 'Note', 'Method', 'Amount (INR)', 'Space'];
   if (spaceType === SpaceType.FAMILY) {
     headers.splice(4, 0, 'Member');
   }
 
   const rows = expenses.map((exp) => {
-    const dateStr = new Date(exp.date).toISOString().slice(0, 10);
+    const dateStr = formatCalendarDate(exp.date, timeZone);
     const cols: (string | number)[] = [
       dateStr,
       exp.categoryName,
@@ -67,14 +73,14 @@ export function buildMonthlyReportText(params: {
   const monthLabel = formatMonthYear(month, year);
   const remaining = budget - spent;
 
-  const byCategory = new Map<string, number>();
+  const byCategory = new Map<string, number[]>();
   for (const exp of expenses) {
-    byCategory.set(
-      exp.categoryName,
-      (byCategory.get(exp.categoryName) ?? 0) + exp.amount
-    );
+    const list = byCategory.get(exp.categoryName) ?? [];
+    list.push(exp.amount);
+    byCategory.set(exp.categoryName, list);
   }
   const topCats = Array.from(byCategory.entries())
+    .map(([name, amts]): [string, number] => [name, sumAmounts(amts)])
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5);
 
@@ -108,7 +114,7 @@ export function downloadJsonBackup(data: Record<string, unknown>, label: string)
   const json = JSON.stringify(data, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
-  const dateStr = new Date().toISOString().slice(0, 10);
+  const dateStr = formatCalendarDate(new Date());
   const safeLabel = label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const link = document.createElement('a');
   link.href = url;
@@ -125,14 +131,15 @@ export function downloadRangeExpensesCsv(params: {
   spaceLabel: string;
   fromDate: string;
   toDate: string;
+  timeZone?: string;
 }): void {
-  const { expenses, spaceType, spaceLabel, fromDate, toDate } = params;
+  const { expenses, spaceType, spaceLabel, fromDate, toDate, timeZone } = params;
   const headers = ['Date', 'Category', 'Note', 'Method', 'Amount (INR)', 'Space'];
   if (spaceType === SpaceType.FAMILY) {
     headers.splice(4, 0, 'Member');
   }
   const rows = expenses.map((exp) => {
-    const dateStr = new Date(exp.date).toISOString().slice(0, 10);
+    const dateStr = formatCalendarDate(exp.date, timeZone);
     const cols: (string | number)[] = [
       dateStr,
       exp.categoryName,

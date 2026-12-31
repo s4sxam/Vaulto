@@ -33,7 +33,9 @@ import {
   SplitRecord,
   UserProfile,
 } from '../types/models';
-import { DEFAULT_CATEGORIES } from '../utils/constants';
+import { MAX_EXPENSE_AMOUNT, DEFAULT_CATEGORIES } from '../utils/constants';
+import { addAmounts, subtractAmounts, sumAmounts } from '../domain/money';
+import { buildReminderPaidTogglePatch } from '../domain/recurrence';
 import {
   formatFirestoreActionError,
   normalizeMemberProfile,
@@ -129,6 +131,15 @@ interface VaultoContextValue {
     category: Category,
     amount: number,
     note: string,
+    spentAt?: number,
+    paymentMethod?: PaymentMethod
+  ) => Promise<void>;
+  addSplitExpensesBatch: (
+    lines: readonly {
+      category: Category;
+      amount: number;
+      note: string;
+    }[],
     spentAt?: number,
     paymentMethod?: PaymentMethod
   ) => Promise<void>;
@@ -257,26 +268,23 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   const [splits, setSplits] = useState<SplitRecord[]>([]);
   const [personalBudget, setPersonalBudgetState] = useState<number>(0);
 
-  const [privacyMode, setPrivacyMode] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('vaulto_privacy') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [privacyMode, setPrivacyMode] = useState<boolean>(false);
   const [pendingCategoryFilter, setPendingCategoryFilter] = useState<string | null>(null);
 
   const togglePrivacyMode = useCallback(() => {
+    const uidKey = firebaseUser?.uid;
     setPrivacyMode((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem('vaulto_privacy', next ? '1' : '0');
-      } catch {
-        // ignore storage errors
+      if (uidKey) {
+        try {
+          window.localStorage.setItem(`vaulto_privacy_${uidKey}`, next ? '1' : '0');
+        } catch {
+          // ignore storage errors
+        }
       }
       return next;
     });
-  }, []);
+  }, [firebaseUser?.uid]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -284,29 +292,28 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [privacyMode]);
 
-  const [rolloverEnabled, setRolloverEnabled] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('vaulto_rollover') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [rolloverEnabled, setRolloverEnabled] = useState<boolean>(false);
   const [rolloverAmount, setRolloverAmount] = useState<number>(0);
 
   const toggleRollover = useCallback(() => {
+    const uidKey = firebaseUser?.uid;
     setRolloverEnabled((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem('vaulto_rollover', next ? '1' : '0');
-      } catch {
-        // ignore storage errors
+      if (uidKey) {
+        try {
+          window.localStorage.setItem(`vaulto_rollover_${uidKey}`, next ? '1' : '0');
+        } catch {
+          // ignore storage errors
+        }
       }
       return next;
     });
-  }, []);
+  }, [firebaseUser?.uid]);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const reminderBusyRef = useRef<Set<string>>(new Set());
+  const planBusyRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback(
     (
@@ -414,6 +421,22 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const uid = firebaseUser?.uid ?? null;
 
+  // Load account-scoped UI preferences strictly isolated by uid (never leak across accounts)
+  useEffect(() => {
+    if (!uid) {
+      setPrivacyMode(false);
+      setRolloverEnabled(false);
+      return;
+    }
+    try {
+      setPrivacyMode(window.localStorage.getItem(`vaulto_privacy_${uid}`) === '1');
+      setRolloverEnabled(window.localStorage.getItem(`vaulto_rollover_${uid}`) === '1');
+    } catch {
+      setPrivacyMode(false);
+      setRolloverEnabled(false);
+    }
+  }, [uid]);
+
   // Authoritative real-time family membership discovery via members array-contains uid.
   // Guarantees family membership & members persist across logout/login, admin additions, and approvals.
   useEffect(() => {
@@ -431,27 +454,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
         if (foundFamily) {
           setFamilySkipped(false);
-          setProfile((prev) => {
-            if (!prev) return prev;
-            if (prev.familyId === foundFamily.id && !prev.pendingFamilyId) {
-              return prev;
-            }
-            void authRepository
-              .syncFamilyLink(uid, {
-                familyId: foundFamily.id,
-                pendingFamilyId: '',
-              })
-              .catch((err) => console.warn('Family link sync skipped:', err));
-            return { ...prev, familyId: foundFamily.id, pendingFamilyId: '' };
-          });
         } else {
-          setProfile((prev) => {
-            if (!prev || prev.familyId === '') return prev;
-            void authRepository
-              .syncFamilyLink(uid, { familyId: '' })
-              .catch((err) => console.warn('Family unlink sync skipped:', err));
-            return { ...prev, familyId: '' };
-          });
           setActiveSpace((prev) =>
             prev === SpaceType.FAMILY ? SpaceType.PERSONAL : prev
           );
@@ -463,6 +466,28 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     );
   }, [uid, handleSubscriptionError]);
+
+  // Sync user's familyId link outside the onSnapshot callback to avoid side effects in listeners
+  const observedFamilyId = family?.id ?? '';
+  const profileFamilyId = profile?.familyId ?? '';
+  const profilePendingFamilyId = profile?.pendingFamilyId ?? '';
+  useEffect(() => {
+    if (!uid || !profile || familyLoading) return;
+    if (observedFamilyId) {
+      if (profileFamilyId === observedFamilyId && !profilePendingFamilyId) return;
+      setProfile((prev) =>
+        prev ? { ...prev, familyId: observedFamilyId, pendingFamilyId: '' } : prev
+      );
+      void authRepository
+        .syncFamilyLink(uid, { familyId: observedFamilyId, pendingFamilyId: '' })
+        .catch((err) => console.warn('Family link sync skipped:', err));
+    } else if (profileFamilyId !== '') {
+      setProfile((prev) => (prev ? { ...prev, familyId: '' } : prev));
+      void authRepository
+        .syncFamilyLink(uid, { familyId: '' })
+        .catch((err) => console.warn('Family unlink sync skipped:', err));
+    }
+  }, [uid, profile, familyLoading, observedFamilyId, profileFamilyId, profilePendingFamilyId]);
 
   const isFamilyAdmin = useMemo(() => {
     if (!uid || !family) return false;
@@ -487,14 +512,23 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Fetch public profiles (photos, @usernames, names) for all current family members
   const memberListKey = family?.members.join(',') ?? '';
+  const profilePhotoUrl = profile?.photoUrl ?? '';
+  const profileUsername = profile?.username ?? '';
+  const profileName = profile?.name ?? '';
+  const profileEmoji = profile?.emoji ?? '';
   useEffect(() => {
-    if (!uid || !family || family.members.length === 0) {
+    if (!uid || !memberListKey) {
+      setMemberPublicProfiles({});
+      return;
+    }
+    const memberIds = memberListKey.split(',').filter(Boolean);
+    if (memberIds.length === 0) {
       setMemberPublicProfiles({});
       return;
     }
     let cancelled = false;
     void authRepository
-      .getPublicProfiles(family.members)
+      .getPublicProfiles(memberIds)
       .then((map) => {
         if (!cancelled) {
           setMemberPublicProfiles(map);
@@ -504,7 +538,7 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       cancelled = true;
     };
-  }, [uid, family, memberListKey, profile?.photoUrl, profile?.username, profile?.name, profile?.emoji]);
+  }, [uid, memberListKey, profilePhotoUrl, profileUsername, profileName, profileEmoji]);
 
   // Subscribe to custom categories
   useEffect(() => {
@@ -708,8 +742,10 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
             : Promise.resolve(family?.monthlyBudget ?? 0),
         ]);
         if (cancelled) return;
-        const prevSpent = prevExpenses.reduce((s, e) => s + e.amount, 0);
-        setRolloverAmount(prevLimit > 0 ? Math.max(prevLimit - prevSpent, 0) : 0);
+        const prevSpent = sumAmounts(prevExpenses.map((e) => e.amount));
+        setRolloverAmount(
+          prevLimit > 0 ? Math.max(subtractAmounts(prevLimit, prevSpent), 0) : 0
+        );
       } catch {
         if (!cancelled) setRolloverAmount(0);
       }
@@ -721,27 +757,33 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const effectiveBudget =
     currentBudget > 0 && rolloverEnabled
-      ? currentBudget + rolloverAmount
+      ? addAmounts(currentBudget, rolloverAmount)
       : currentBudget;
 
   const totalSpent = useMemo(
-    () => expenses.reduce((sum, item) => sum + item.amount, 0),
+    () => sumAmounts(expenses.map((item) => item.amount)),
     [expenses]
   );
 
   const totalIncome = useMemo(
-    () => incomes.reduce((sum, item) => sum + item.amount, 0),
+    () => sumAmounts(incomes.map((item) => item.amount)),
     [incomes]
   );
 
-  const netCashflow = totalIncome - totalSpent;
+  const netCashflow = useMemo(
+    () => subtractAmounts(totalIncome, totalSpent),
+    [totalIncome, totalSpent]
+  );
 
   const savingsRate = useMemo(() => {
     if (totalIncome <= 0) return null;
-    return Math.round(((totalIncome - totalSpent) / totalIncome) * 100);
-  }, [totalIncome, totalSpent]);
+    return Math.round((netCashflow / totalIncome) * 100);
+  }, [totalIncome, netCashflow]);
 
-  const remaining = effectiveBudget - totalSpent;
+  const remaining = useMemo(
+    () => subtractAmounts(effectiveBudget, totalSpent),
+    [effectiveBudget, totalSpent]
+  );
 
   const dailyAverage = useMemo(() => {
     if (totalSpent === 0) return 0;
@@ -761,8 +803,17 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const signOut = useCallback(async () => {
+    if (toastTimer.current) {
+      window.clearTimeout(toastTimer.current);
+      toastTimer.current = null;
+    }
     setFamilySkipped(false);
     setActiveSpace(SpaceType.PERSONAL);
+    setPendingCategoryFilter(null);
+    setRolloverAmount(0);
+    setToast(null);
+    setPrivacyMode(false);
+    setRolloverEnabled(false);
     await authRepository.signOut();
   }, []);
 
@@ -1055,6 +1106,52 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     [uid, activeFamilyId, activeSpace, profile, firebaseUser, month, year]
   );
 
+  const addSplitExpensesBatch = useCallback(
+    async (
+      lines: readonly {
+        category: Category;
+        amount: number;
+        note: string;
+      }[],
+      spentAt?: number,
+      paymentMethod?: PaymentMethod
+    ) => {
+      if (!uid || lines.length === 0) return;
+      if (activeSpace === SpaceType.FAMILY && !activeFamilyId) {
+        throw new Error('Join or create a family space before adding a family expense.');
+      }
+      const safeSpentAt =
+        typeof spentAt === 'number' && Number.isFinite(spentAt) && spentAt > 0
+          ? sanitizeEpochMs(spentAt)
+          : undefined;
+      const d = safeSpentAt ? new Date(safeSpentAt) : null;
+      const targetMonth = d ? d.getMonth() + 1 : month;
+      const targetYear = d ? d.getFullYear() : year;
+      const userName = profile?.name || firebaseUser?.displayName || 'Member';
+      const userEmoji = profile?.emoji || 'avatar:family';
+
+      await budgetRepository.addExpensesBatch(
+        lines.map((line) => ({
+          spaceType: activeSpace,
+          familyId: activeSpace === SpaceType.FAMILY ? activeFamilyId : '',
+          userId: uid,
+          userName,
+          userEmoji,
+          categoryId: line.category.id,
+          categoryName: line.category.name,
+          categoryEmoji: line.category.emoji,
+          amount: line.amount,
+          note: line.note.trim().slice(0, 100),
+          month: targetMonth,
+          year: targetYear,
+          spentAt: safeSpentAt,
+          paymentMethod,
+        }))
+      );
+    },
+    [uid, activeFamilyId, activeSpace, profile, firebaseUser, month, year]
+  );
+
   const updateExpense = useCallback(
     async (
       expense: Expense,
@@ -1188,46 +1285,64 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
   const toggleReminderPaid = useCallback(
     async (reminder: Reminder, markAsExpense = false) => {
       if (!uid) return;
-      const nowDate = new Date();
-      const currentKey = `${nowDate.getMonth() + 1}-${nowDate.getFullYear()}`;
-      const isAlreadyPaid = reminder.lastPaidMonth === currentKey;
+      if (reminderBusyRef.current.has(reminder.id)) return;
+      reminderBusyRef.current.add(reminder.id);
+      try {
+        const nowDate = new Date();
+        const patch = buildReminderPaidTogglePatch(reminder, nowDate);
 
-      if (isAlreadyPaid) {
-        await plannerRepository.setReminderPaidMonth(uid, reminder.id, '');
-        showToast('Marked as unpaid', 'info');
-        return;
-      }
+        if (!patch.nextIsPaid) {
+          await plannerRepository.setReminderOccurrenceState(uid, reminder.id, {
+            lastPaidMonth: patch.lastPaidMonth,
+            paidOccurrenceKeys: patch.paidOccurrenceKeys,
+            skippedOccurrenceKeys: patch.skippedOccurrenceKeys,
+            completed: patch.completed,
+          });
+          showToast(
+            reminder.frequency === 'ONCE' ? 'Reopened reminder' : 'Marked as unpaid',
+            'info'
+          );
+          return;
+        }
 
-      if (markAsExpense && activeSpace === SpaceType.FAMILY && !activeFamilyId) {
-        throw new Error('Join or create a family space before logging a family expense.');
-      }
+        if (markAsExpense && activeSpace === SpaceType.FAMILY && !activeFamilyId) {
+          throw new Error('Join or create a family space before logging a family expense.');
+        }
 
-      await plannerRepository.setReminderPaidMonth(uid, reminder.id, currentKey);
-      if (markAsExpense) {
-        const matchedCat =
-          categories.find((c) => c.name === reminder.categoryName) ??
-          categories.find((c) => c.id === 'bills') ??
-          categories[0];
-        await budgetRepository.addExpense({
-          spaceType: activeSpace,
-          familyId: activeSpace === SpaceType.FAMILY ? activeFamilyId : '',
-          userId: uid,
-          userName: profile?.name || firebaseUser?.displayName || 'Member',
-          userEmoji: profile?.emoji || 'avatar:family',
-          categoryId: matchedCat?.id || 'bills',
-          categoryName: reminder.categoryName,
-          categoryEmoji: reminder.categoryEmoji,
-          amount: reminder.amount,
-          note: `${reminder.title} (Bill)`,
-          month,
-          year,
+        await plannerRepository.setReminderOccurrenceState(uid, reminder.id, {
+          lastPaidMonth: patch.lastPaidMonth,
+          paidOccurrenceKeys: patch.paidOccurrenceKeys,
+          skippedOccurrenceKeys: patch.skippedOccurrenceKeys,
+          completed: patch.completed,
         });
-        showToast('Paid and logged as expense');
-      } else {
-        showToast('Marked as paid');
+        if (markAsExpense) {
+          const matchedCat =
+            categories.find((c) => c.name === reminder.categoryName) ??
+            categories.find((c) => c.id === 'bills') ??
+            categories[0];
+          await budgetRepository.addExpense({
+            spaceType: activeSpace,
+            familyId: activeSpace === SpaceType.FAMILY ? activeFamilyId : '',
+            userId: uid,
+            userName: profile?.name || firebaseUser?.displayName || 'Member',
+            userEmoji: profile?.emoji || 'avatar:family',
+            categoryId: matchedCat?.id || 'bills',
+            categoryName: reminder.categoryName,
+            categoryEmoji: reminder.categoryEmoji,
+            amount: reminder.amount,
+            note: `${reminder.title} (Bill)`.slice(0, 100),
+            month: patch.dueDate.month,
+            year: patch.dueDate.year,
+          });
+          showToast('Paid and logged as expense');
+        } else {
+          showToast(reminder.frequency === 'ONCE' ? 'Marked completed' : 'Marked as paid');
+        }
+      } finally {
+        reminderBusyRef.current.delete(reminder.id);
       }
     },
-    [uid, categories, activeSpace, activeFamilyId, profile, firebaseUser, month, year, showToast]
+    [uid, categories, activeSpace, activeFamilyId, profile, firebaseUser, showToast]
   );
 
   const deleteReminder = useCallback(
@@ -1316,38 +1431,50 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const purchasePlan = useCallback(
     async (plan: FuturePlan, logExpense: boolean) => {
-      if (!uid) return;
+      if (!uid || plan.purchased) return;
+      if (planBusyRef.current.has(plan.id)) return;
       if (logExpense && activeSpace === SpaceType.FAMILY && !activeFamilyId) {
         throw new Error('Join or create a family space before logging a family expense.');
       }
-      await plannerRepository.markPlanPurchased(
-        uid,
-        plan.id,
-        true,
-        plan.targetAmount
-      );
-      if (logExpense) {
-        const matchedCat =
-          categories.find((c) => c.name === plan.categoryName) ??
-          categories.find((c) => c.id === 'shopping') ??
-          categories[0];
-        await budgetRepository.addExpense({
-          spaceType: activeSpace,
-          familyId: activeSpace === SpaceType.FAMILY ? activeFamilyId : '',
-          userId: uid,
-          userName: profile?.name || firebaseUser?.displayName || 'Member',
-          userEmoji: profile?.emoji || 'avatar:family',
-          categoryId: matchedCat?.id || 'shopping',
-          categoryName: plan.categoryName,
-          categoryEmoji: plan.categoryEmoji,
-          amount: Math.min(plan.targetAmount, 999_999),
-          note: `${plan.title} (Planned Buy)`,
-          month,
-          year,
-        });
-        showToast(`Purchased and logged ${plan.title}`);
-      } else {
-        showToast(`${plan.title} marked purchased`);
+      planBusyRef.current.add(plan.id);
+      try {
+        const exceedsMax = logExpense && plan.targetAmount > MAX_EXPENSE_AMOUNT;
+        await plannerRepository.markPlanPurchased(
+          uid,
+          plan.id,
+          true,
+          plan.targetAmount
+        );
+        if (logExpense && exceedsMax) {
+          showToast(
+            `${plan.title} marked purchased. Expense not logged because amount exceeds ₹${MAX_EXPENSE_AMOUNT.toLocaleString('en-IN')}.`,
+            'warning'
+          );
+        } else if (logExpense) {
+          const matchedCat =
+            categories.find((c) => c.name === plan.categoryName) ??
+            categories.find((c) => c.id === 'shopping') ??
+            categories[0];
+          await budgetRepository.addExpense({
+            spaceType: activeSpace,
+            familyId: activeSpace === SpaceType.FAMILY ? activeFamilyId : '',
+            userId: uid,
+            userName: profile?.name || firebaseUser?.displayName || 'Member',
+            userEmoji: profile?.emoji || 'avatar:family',
+            categoryId: matchedCat?.id || 'shopping',
+            categoryName: plan.categoryName,
+            categoryEmoji: plan.categoryEmoji,
+            amount: plan.targetAmount,
+            note: `${plan.title} (Planned Buy)`.slice(0, 100),
+            month,
+            year,
+          });
+          showToast(`Purchased and logged ${plan.title}`);
+        } else {
+          showToast(`${plan.title} marked purchased`);
+        }
+      } finally {
+        planBusyRef.current.delete(plan.id);
       }
     },
     [uid, categories, activeSpace, activeFamilyId, profile, firebaseUser, month, year, showToast]
@@ -1473,93 +1600,182 @@ export const VaultoProvider: React.FC<{ children: React.ReactNode }> = ({
     [uid, showToast]
   );
 
-  const value: VaultoContextValue = {
-    firebaseUser,
-    profile,
-    family,
-    isFamilyAdmin,
-    joinRequests,
-    memberPublicProfiles,
-    authLoading,
-    familyLoading,
-    familySkipped,
-    activeSpace,
-    month,
-    year,
-    darkMode,
-    toggleDarkMode,
-    privacyMode,
-    togglePrivacyMode,
-    pendingCategoryFilter,
-    setPendingCategoryFilter,
-    categories,
-    expenses,
-    familyExpenses,
-    reminders,
-    plans,
-    incomes,
-    totalIncome,
-    netCashflow,
-    savingsRate,
-    categoryBudgets,
-    splits,
-    totalSpent,
-    currentBudget,
-    effectiveBudget,
-    rolloverEnabled,
-    rolloverAmount,
-    toggleRollover,
-    personalBudget,
-    remaining,
-    dailyAverage,
-    toast,
-    showToast,
-    dismissToast,
-    setSpace: setActiveSpace,
-    setMonth,
-    signInWithGoogle,
-    signOut,
-    skipFamily,
-    checkUsernameAvailable,
-    saveProfileSetup,
-    createFamily,
-    requestJoinFamily,
-    cancelJoinRequest,
-    approveJoinRequest,
-    rejectJoinRequest,
-    addMemberByIdentifier,
-    removeFamilyMember,
-    promoteToAdmin,
-    removeAdminRole,
-    switchPrimaryAdmin,
-    renameFamily,
-    leaveFamily,
-    updateFamilyBudget,
-    setPersonalBudget,
-    addExpense,
-    updateExpense,
-    deleteExpense,
-    addCustomCategory,
-    deleteCustomCategory,
-    updateEmoji,
-    addReminder,
-    updateReminder,
-    toggleReminderPaid,
-    deleteReminder,
-    addPlan,
-    updatePlan,
-    contributePlan,
-    purchasePlan,
-    deletePlan,
-    addIncome,
-    updateIncome,
-    deleteIncome,
-    setCategoryBudget,
-    deleteCategoryBudget,
-    addSplit,
-    toggleSplitParticipant,
-    deleteSplit,
-  };
+  const value = useMemo<VaultoContextValue>(
+    () => ({
+      firebaseUser,
+      profile,
+      family,
+      isFamilyAdmin,
+      joinRequests,
+      memberPublicProfiles,
+      authLoading,
+      familyLoading,
+      familySkipped,
+      activeSpace,
+      month,
+      year,
+      darkMode,
+      toggleDarkMode,
+      privacyMode,
+      togglePrivacyMode,
+      pendingCategoryFilter,
+      setPendingCategoryFilter,
+      categories,
+      expenses,
+      familyExpenses,
+      reminders,
+      plans,
+      incomes,
+      totalIncome,
+      netCashflow,
+      savingsRate,
+      categoryBudgets,
+      splits,
+      totalSpent,
+      currentBudget,
+      effectiveBudget,
+      rolloverEnabled,
+      rolloverAmount,
+      toggleRollover,
+      personalBudget,
+      remaining,
+      dailyAverage,
+      toast,
+      showToast,
+      dismissToast,
+      setSpace: setActiveSpace,
+      setMonth,
+      signInWithGoogle,
+      signOut,
+      skipFamily,
+      checkUsernameAvailable,
+      saveProfileSetup,
+      createFamily,
+      requestJoinFamily,
+      cancelJoinRequest,
+      approveJoinRequest,
+      rejectJoinRequest,
+      addMemberByIdentifier,
+      removeFamilyMember,
+      promoteToAdmin,
+      removeAdminRole,
+      switchPrimaryAdmin,
+      renameFamily,
+      leaveFamily,
+      updateFamilyBudget,
+      setPersonalBudget,
+      addExpense,
+      addSplitExpensesBatch,
+      updateExpense,
+      deleteExpense,
+      addCustomCategory,
+      deleteCustomCategory,
+      updateEmoji,
+      addReminder,
+      updateReminder,
+      toggleReminderPaid,
+      deleteReminder,
+      addPlan,
+      updatePlan,
+      contributePlan,
+      purchasePlan,
+      deletePlan,
+      addIncome,
+      updateIncome,
+      deleteIncome,
+      setCategoryBudget,
+      deleteCategoryBudget,
+      addSplit,
+      toggleSplitParticipant,
+      deleteSplit,
+    }),
+    [
+      firebaseUser,
+      profile,
+      family,
+      isFamilyAdmin,
+      joinRequests,
+      memberPublicProfiles,
+      authLoading,
+      familyLoading,
+      familySkipped,
+      activeSpace,
+      month,
+      year,
+      darkMode,
+      toggleDarkMode,
+      privacyMode,
+      togglePrivacyMode,
+      pendingCategoryFilter,
+      categories,
+      expenses,
+      familyExpenses,
+      reminders,
+      plans,
+      incomes,
+      totalIncome,
+      netCashflow,
+      savingsRate,
+      categoryBudgets,
+      splits,
+      totalSpent,
+      currentBudget,
+      effectiveBudget,
+      rolloverEnabled,
+      rolloverAmount,
+      toggleRollover,
+      personalBudget,
+      remaining,
+      dailyAverage,
+      toast,
+      showToast,
+      dismissToast,
+      setMonth,
+      signInWithGoogle,
+      signOut,
+      skipFamily,
+      checkUsernameAvailable,
+      saveProfileSetup,
+      createFamily,
+      requestJoinFamily,
+      cancelJoinRequest,
+      approveJoinRequest,
+      rejectJoinRequest,
+      addMemberByIdentifier,
+      removeFamilyMember,
+      promoteToAdmin,
+      removeAdminRole,
+      switchPrimaryAdmin,
+      renameFamily,
+      leaveFamily,
+      updateFamilyBudget,
+      setPersonalBudget,
+      addExpense,
+      addSplitExpensesBatch,
+      updateExpense,
+      deleteExpense,
+      addCustomCategory,
+      deleteCustomCategory,
+      updateEmoji,
+      addReminder,
+      updateReminder,
+      toggleReminderPaid,
+      deleteReminder,
+      addPlan,
+      updatePlan,
+      contributePlan,
+      purchasePlan,
+      deletePlan,
+      addIncome,
+      updateIncome,
+      deleteIncome,
+      setCategoryBudget,
+      deleteCategoryBudget,
+      addSplit,
+      toggleSplitParticipant,
+      deleteSplit,
+    ]
+  );
 
   return (
     <VaultoContext.Provider value={value}>{children}</VaultoContext.Provider>

@@ -16,6 +16,8 @@ import {
   CUSTOM_CATEGORY_ICONS,
 } from '../components/CategoryIcon';
 import { useVaulto } from '../context/VaultoContext';
+import { formatCalendarDate } from '../domain/dates';
+import { formatMoneyExact, sumAmounts, toMinorUnits } from '../domain/money';
 import { Category, Expense, PaymentMethod, SpaceType } from '../types/models';
 import { MAX_EXPENSE_AMOUNT, PAYMENT_METHODS } from '../utils/constants';
 import { formatFirestoreActionError, parseDateInputMs } from '../utils/firestoreSanitizers';
@@ -31,11 +33,7 @@ interface AddExpenseScreenProps {
 const AMOUNT_REGEX = /^\d{0,7}(\.\d{0,2})?$/;
 
 function toDateInputValue(epochMs: number): string {
-  const d = new Date(epochMs);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return formatCalendarDate(epochMs);
 }
 
 function dateInputToEpochMs(value: string): number | null {
@@ -56,6 +54,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     month,
     year,
     addExpense,
+    addSplitExpensesBatch,
     updateExpense,
     addCustomCategory,
   } = useVaulto();
@@ -148,21 +147,26 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         setError('Pick a category and positive amount for each split line');
         return;
       }
-      const lineSum = validLines.reduce((s, l) => s + l.amt, 0);
-      if (Math.abs(lineSum - amt) > 0.5) {
+      const lineSum = sumAmounts(validLines.map((l) => l.amt));
+      if (toMinorUnits(lineSum) !== toMinorUnits(amt)) {
         setError(
-          `Split lines sum to ${formatRupees(lineSum)} — must match ${formatRupees(amt)}`
+          `Split lines sum to ${formatMoneyExact(lineSum)} — must exactly match ${formatMoneyExact(amt)}`
         );
         return;
       }
       setSaving(true);
       try {
         const baseNote = note.trim();
-        for (const l of validLines) {
-          if (!l.cat) continue;
-          const taggedNote = baseNote ? `[Split] ${baseNote}` : '[Split expense]';
-          await addExpense(l.cat, l.amt, taggedNote.slice(0, 100), spentAt, paymentMethod);
-        }
+        const taggedNote = baseNote ? `[Split] ${baseNote}` : '[Split expense]';
+        await addSplitExpensesBatch(
+          validLines.map((l) => ({
+            category: l.cat as Category,
+            amount: l.amt,
+            note: taggedNote.slice(0, 100),
+          })),
+          spentAt,
+          paymentMethod
+        );
         onBack();
       } catch (err) {
         setError(formatFirestoreActionError(err, 'Could not save split expenses. Please try again.'));

@@ -225,6 +225,13 @@ service cloud.firestore {
         (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['UPI', 'CASH', 'CARD', 'BANK']));
     }
 
+    function isValidOccurrenceKeyList(items) {
+      // Firestore Rules cannot iterate arbitrary lists; enforce size cap and first-element contract.
+      return items is list &&
+        items.size() <= 60 &&
+        (items.size() == 0 || (items[0] is string && items[0].size() >= 1 && items[0].size() <= 20));
+    }
+
     function isValidReminder(data) {
       return data.keys().hasAll([
           'id', 'title', 'amount', 'dueDay', 'frequency',
@@ -232,7 +239,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'title', 'amount', 'dueDay', 'frequency',
-          'categoryName', 'categoryEmoji', 'note', 'lastPaidMonth', 'createdAt'
+          'categoryName', 'categoryEmoji', 'note', 'lastPaidMonth', 'createdAt',
+          'dueDate', 'paidOccurrenceKeys', 'skippedOccurrenceKeys', 'completed'
         ]) &&
         isValidId(data.id) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 40 &&
@@ -244,6 +252,10 @@ service cloud.firestore {
         data.note is string && data.note.size() <= 100 &&
         data.lastPaidMonth is string && data.lastPaidMonth.size() <= 10 &&
         data.lastPaidMonth.matches('^(([1-9]|1[0-2])-[0-9]{4})?$') &&
+        (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 10 && data.dueDate.matches('^([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$'))) &&
+        (!('paidOccurrenceKeys' in data) || isValidOccurrenceKeyList(data.paidOccurrenceKeys)) &&
+        (!('skippedOccurrenceKeys' in data) || isValidOccurrenceKeyList(data.skippedOccurrenceKeys)) &&
+        (!('completed' in data) || data.completed is bool) &&
         data.createdAt is timestamp;
     }
 
@@ -300,7 +312,18 @@ service cloud.firestore {
         data.limit is number && data.limit > 0 && data.limit <= 10000000;
     }
 
+    function isValidSplitParticipant(p) {
+      return p is map &&
+        p.keys().hasAll(['name', 'share', 'settled']) &&
+        p.keys().hasOnly(['name', 'share', 'settled']) &&
+        p.name is string && p.name.size() >= 1 && p.name.size() <= 30 &&
+        p.share is number && p.share >= 0 && p.share <= 10000000 &&
+        p.settled is bool;
+    }
+
     function isValidSplit(data) {
+      // Note: Firestore Rules cannot iterate arbitrary lists, so full per-item
+      // reconciliation and uniqueness checks run in validateAndReconcileSplit().
       return data.keys().hasAll(['id', 'title', 'totalAmount', 'paidBy', 'participants', 'createdAt']) &&
         data.keys().hasOnly(['id', 'title', 'totalAmount', 'paidBy', 'participants', 'createdAt']) &&
         isValidId(data.id) &&
@@ -308,7 +331,7 @@ service cloud.firestore {
         data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 10000000 &&
         data.paidBy is string && data.paidBy.size() >= 1 && data.paidBy.size() <= 30 &&
         data.participants is list && data.participants.size() >= 1 && data.participants.size() <= 20 &&
-        data.participants[0] is map &&
+        isValidSplitParticipant(data.participants[0]) &&
         data.createdAt is timestamp;
     }
 
@@ -429,7 +452,8 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'amount', 'dueDay', 'frequency',
-            'categoryName', 'categoryEmoji', 'note', 'lastPaidMonth'
+            'categoryName', 'categoryEmoji', 'note', 'lastPaidMonth',
+            'dueDate', 'paidOccurrenceKeys', 'skippedOccurrenceKeys', 'completed'
           ]);
 
         allow delete: if isVerified() && isValidId(userId) && isValidId(reminderId) && isOwner(userId);

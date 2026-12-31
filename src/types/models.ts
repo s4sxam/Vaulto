@@ -102,12 +102,16 @@ export interface Reminder {
   id: string;
   title: string;
   amount: number;
-  dueDay: number; // 1-31
+  dueDay: number; // 1-31 (for WEEKLY mapped to ISO weekday Mon=1..Sun=7)
   frequency: ReminderFrequency;
   categoryName: string;
   categoryEmoji: string;
   note: string;
-  lastPaidMonth: string; // "M-YYYY" or ""
+  lastPaidMonth: string; // legacy "M-YYYY" or ""
+  dueDate?: string; // optional "YYYY-MM-DD" for ONCE reminders
+  paidOccurrenceKeys?: string[]; // bounded per-occurrence keys ("M-YYYY", "W-YYYY-MM-DD", "once")
+  skippedOccurrenceKeys?: string[]; // bounded skipped occurrence keys
+  completed?: boolean; // true when a ONCE reminder is permanently finished
   createdAt: number;
 }
 

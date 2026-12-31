@@ -8,6 +8,14 @@ import {
   Users,
 } from 'lucide-react';
 import { useVaulto } from '../context/VaultoContext';
+import {
+  formatMoneyExact,
+  splitAmountByPercent,
+  splitAmountEqual,
+  sumAmounts,
+  toMinorUnits,
+  validateAndReconcileSplit,
+} from '../domain/money';
 import { SplitParticipant } from '../types/models';
 import { formatFirestoreActionError } from '../utils/firestoreSanitizers';
 import { formatDate, formatRupees } from '../utils/formatters';
@@ -29,7 +37,6 @@ interface CustomRow {
 export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
   currentTotal,
   currentPeople,
-  perPerson,
 }) => {
   const {
     splits,
@@ -51,13 +58,13 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
   ]);
   const [saving, setSaving] = useState(false);
 
-  // Aggregate unsettled balances across all saved splits
+  // Aggregate unsettled balances across all saved splits using minor units
   const settlements = useMemo(() => {
     const map = new Map<
       string,
-      { debtor: string; creditor: string; amount: number; count: number }
+      { debtor: string; creditor: string; minor: number; count: number }
     >();
-    let totalPending = 0;
+    let totalPendingMinor = 0;
 
     for (const s of splits) {
       const creditor = s.paidBy.trim() || 'You';
@@ -65,37 +72,64 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
         if (p.settled || p.name.toLowerCase() === creditor.toLowerCase() || p.share <= 0) {
           continue;
         }
+        const shareMinor = toMinorUnits(p.share);
         const key = `${p.name.toLowerCase()}__${creditor.toLowerCase()}`;
         const prev = map.get(key);
         map.set(key, {
           debtor: p.name,
           creditor,
-          amount: (prev?.amount ?? 0) + p.share,
+          minor: (prev?.minor ?? 0) + shareMinor,
           count: (prev?.count ?? 0) + 1,
         });
-        totalPending += p.share;
+        totalPendingMinor += shareMinor;
       }
     }
 
     return {
-      totalPending,
-      balances: Array.from(map.values()).sort((a, b) => b.amount - a.amount),
+      totalPending: totalPendingMinor / 100,
+      balances: Array.from(map.values())
+        .map((b) => ({
+          debtor: b.debtor,
+          creditor: b.creditor,
+          amount: b.minor / 100,
+          count: b.count,
+        }))
+        .sort((a, b) => b.amount - a.amount),
     };
   }, [splits]);
 
   const customSum = useMemo(() => {
-    return customRows.reduce((s, r) => s + (Math.max(Number(r.value) || 0, 0)), 0);
-  }, [customRows]);
+    if (splitMode === 'amount') {
+      return sumAmounts(customRows.map((r) => Math.max(Number(r.value) || 0, 0)));
+    }
+    const pctScaled = customRows.reduce(
+      (s, r) => s + Math.round(Math.max(Number(r.value) || 0, 0) * 100),
+      0
+    );
+    return pctScaled / 100;
+  }, [customRows, splitMode]);
+
+  const duplicateNames = useMemo(() => {
+    if (splitMode === 'equal') return false;
+    const seen = new Set<string>();
+    for (const r of customRows) {
+      const k = r.name.trim().toLowerCase();
+      if (!k) continue;
+      if (seen.has(k)) return true;
+      seen.add(k);
+    }
+    return false;
+  }, [customRows, splitMode]);
 
   const customValid = useMemo(() => {
     if (splitMode === 'equal') return true;
     const named = customRows.filter((r) => r.name.trim().length > 0);
-    if (named.length < 2) return false;
+    if (named.length < 2 || duplicateNames) return false;
     if (splitMode === 'amount') {
-      return Math.abs(customSum - currentTotal) <= 1;
+      return toMinorUnits(customSum) === toMinorUnits(currentTotal);
     }
-    return Math.abs(customSum - 100) <= 0.5;
-  }, [splitMode, customRows, customSum, currentTotal]);
+    return Math.round(customSum * 100) === 10000;
+  }, [splitMode, customRows, customSum, currentTotal, duplicateNames]);
 
   const handleSaveSplit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,51 +138,58 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
     const payer = paidBy.trim() || 'You';
     let participants: SplitParticipant[];
 
-    if (splitMode === 'equal') {
-      const customNames = namesRaw
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 20);
-      if (customNames.length > 0) {
-        const share = Math.round((currentTotal / customNames.length) * 100) / 100;
-        participants = customNames.map((name) => ({
-          name: name.slice(0, 30),
-          share,
-          settled: name.toLowerCase() === payer.toLowerCase(),
-        }));
-      } else {
-        const count = Math.max(Math.min(currentPeople, 20), 2);
-        participants = Array.from({ length: count }, (_, idx) => {
-          const name = idx === 0 ? payer : `Friend ${idx}`;
-          return {
-            name,
-            share: Math.round(perPerson * 100) / 100,
-            settled: idx === 0,
-          };
-        });
-      }
-    } else if (splitMode === 'amount') {
-      participants = customRows
-        .filter((r) => r.name.trim().length > 0)
-        .slice(0, 20)
-        .map((r) => ({
+    try {
+      if (splitMode === 'equal') {
+        const customNames = namesRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 20);
+        if (customNames.length > 0) {
+          const shares = splitAmountEqual(currentTotal, customNames.length);
+          participants = customNames.map((name, idx) => ({
+            name: name.slice(0, 30),
+            share: shares[idx],
+            settled: name.toLowerCase() === payer.toLowerCase(),
+          }));
+        } else {
+          const count = Math.max(Math.min(currentPeople, 20), 2);
+          const shares = splitAmountEqual(currentTotal, count);
+          participants = Array.from({ length: count }, (_, idx) => {
+            const name = idx === 0 ? payer : `Friend ${idx}`;
+            return {
+              name,
+              share: shares[idx],
+              settled: idx === 0,
+            };
+          });
+        }
+      } else if (splitMode === 'amount') {
+        const activeRows = customRows
+          .filter((r) => r.name.trim().length > 0)
+          .slice(0, 20);
+        participants = activeRows.map((r) => ({
           name: r.name.trim().slice(0, 30),
-          share: Math.round(Math.max(Number(r.value) || 0, 0) * 100) / 100,
+          share: Math.max(Number(r.value) || 0, 0),
           settled: r.name.trim().toLowerCase() === payer.toLowerCase(),
         }));
-    } else {
-      participants = customRows
-        .filter((r) => r.name.trim().length > 0)
-        .slice(0, 20)
-        .map((r) => {
-          const pct = Math.max(Number(r.value) || 0, 0);
-          return {
-            name: r.name.trim().slice(0, 30),
-            share: Math.round(currentTotal * (pct / 100) * 100) / 100,
-            settled: r.name.trim().toLowerCase() === payer.toLowerCase(),
-          };
-        });
+      } else {
+        const activeRows = customRows
+          .filter((r) => r.name.trim().length > 0)
+          .slice(0, 20);
+        const pcts = activeRows.map((r) => Math.max(Number(r.value) || 0, 0));
+        const shares = splitAmountByPercent(currentTotal, pcts);
+        participants = activeRows.map((r, idx) => ({
+          name: r.name.trim().slice(0, 30),
+          share: shares[idx],
+          settled: r.name.trim().toLowerCase() === payer.toLowerCase(),
+        }));
+      }
+
+      participants = validateAndReconcileSplit(currentTotal, participants);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid split bill.', 'warning');
+      return;
     }
 
     setSaving(true);
@@ -375,9 +416,11 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
                   customValid ? 'text-deep-green' : 'text-danger'
                 }`}
               >
-                {splitMode === 'amount'
-                  ? `${formatRupees(customSum)} / ${formatRupees(currentTotal)}`
-                  : `${Math.round(customSum * 10) / 10}% / 100%`}
+                {duplicateNames
+                  ? 'Duplicate participant names'
+                  : splitMode === 'amount'
+                    ? `${formatMoneyExact(customSum)} / ${formatMoneyExact(currentTotal)}`
+                    : `${Math.round(customSum * 100) / 100}% / 100%`}
               </span>
             </div>
           </div>
@@ -497,7 +540,7 @@ export const SplitHistoryCard: React.FC<SplitHistoryCardProps> = ({
                           p.settled ? 'text-deep-green' : 'text-saffron-dark dark:text-saffron-light'
                         }`}
                       >
-                        {formatRupees(p.share)}
+                        {formatMoneyExact(p.share)}
                       </span>
                     </button>
                   ))}

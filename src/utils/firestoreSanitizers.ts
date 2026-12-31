@@ -1,9 +1,15 @@
 import { FamilyMemberProfile, SplitParticipant } from '../types/models';
+import {
+  MAX_YEAR as DOMAIN_MAX_YEAR,
+  MIN_YEAR as DOMAIN_MIN_YEAR,
+  parseCalendarDateToLocalMs,
+} from '../domain/dates';
+import { roundAmount } from '../domain/money';
 
 export const MAX_TIMESTAMP_MS = 4102444800000; // 2100-01-01T00:00:00.000Z
 export const MIN_TIMESTAMP_MS = 946684800000; // 2000-01-01T00:00:00.000Z
-export const MIN_YEAR = 2000;
-export const MAX_YEAR = 2100;
+export const MIN_YEAR = DOMAIN_MIN_YEAR;
+export const MAX_YEAR = DOMAIN_MAX_YEAR;
 export const MAX_PHOTO_URL_LENGTH = 20000;
 
 const DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -52,7 +58,7 @@ export function clampCurrency(
   fallback: number
 ): number {
   const clamped = clampNumber(value, min, max, fallback);
-  const rounded = Math.round(clamped * 100) / 100;
+  const rounded = roundAmount(clamped, 'INR');
   return Math.min(Math.max(rounded, min), max);
 }
 
@@ -108,23 +114,7 @@ export function parseDateInputMs(
   minutes = 0,
   seconds = 0
 ): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-  if (!match) return null;
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  if (y < MIN_YEAR || y > MAX_YEAR || m < 1 || m > 12 || d < 1 || d > 31) {
-    return null;
-  }
-  const dt = new Date(y, m - 1, d, hours, minutes, seconds);
-  if (
-    dt.getFullYear() !== y ||
-    dt.getMonth() !== m - 1 ||
-    dt.getDate() !== d
-  ) {
-    return null;
-  }
-  return dt.getTime();
+  return parseCalendarDateToLocalMs(value, hours, minutes, seconds);
 }
 
 export function sanitizeSplitParticipants(
@@ -135,7 +125,7 @@ export function sanitizeSplitParticipants(
     const safeShare = Number.isFinite(rawShare) ? Math.max(rawShare, 0) : 0;
     return {
       name: clampStr(p.name, 30) || 'Friend',
-      share: Math.round(Math.min(safeShare, 10_000_000) * 100) / 100,
+      share: roundAmount(Math.min(safeShare, 10_000_000), 'INR'),
       settled: Boolean(p.settled),
     };
   });

@@ -8,24 +8,13 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useVaulto } from '../../context/VaultoContext';
+import {
+  calculateIndianTaxFY2526,
+  calculateLoanPrepayment,
+  DebtItemInput,
+  simulateMultiDebt,
+} from '../../domain/calculators';
 import { formatRupees } from '../../utils/formatters';
-
-function calcProgressiveTax(
-  taxable: number,
-  slabs: { upto: number; rate: number }[]
-): number {
-  let remaining = Math.max(taxable, 0);
-  let prev = 0;
-  let tax = 0;
-  for (const s of slabs) {
-    if (remaining <= 0) break;
-    const width = Math.min(remaining, s.upto - prev);
-    tax += width * s.rate;
-    remaining -= width;
-    prev = s.upto;
-  }
-  return tax;
-}
 
 // ── 4. Income Tax Estimator (India Old vs New Regime — FY 2025-26) ────────────
 export const TaxEstimatorTool: React.FC = () => {
@@ -38,43 +27,17 @@ export const TaxEstimatorTool: React.FC = () => {
   const [nps, setNps] = useState('50000');
   const [hraOrLoan, setHraOrLoan] = useState('120000');
 
-  const calc = useMemo(() => {
-    const gross = Math.max(Number(annualIncome) || 0, 0);
-    const d80c = Math.min(Math.max(Number(sec80C) || 0, 0), 150000);
-    const d80d = Math.min(Math.max(Number(sec80D) || 0, 0), 100000);
-    const dNps = Math.min(Math.max(Number(nps) || 0, 0), 50000);
-    const dHra = Math.max(Number(hraOrLoan) || 0, 0);
-
-    // New Regime FY 2025-26 (std deduction ₹75k, rebate u/s 87A up to ₹12L taxable)
-    const newTaxable = Math.max(gross - 75000, 0);
-    let newBase = calcProgressiveTax(newTaxable, [
-      { upto: 400000, rate: 0 },
-      { upto: 800000, rate: 0.05 },
-      { upto: 1200000, rate: 0.1 },
-      { upto: 1600000, rate: 0.15 },
-      { upto: 2000000, rate: 0.2 },
-      { upto: 2400000, rate: 0.25 },
-      { upto: Infinity, rate: 0.3 },
-    ]);
-    if (newTaxable <= 1200000) newBase = 0;
-    const newTax = Math.round(newBase * 1.04); // 4% cess
-
-    // Old Regime (std deduction ₹50k + chapter VI-A deductions, rebate up to ₹5L)
-    const oldDeductions = 50000 + d80c + d80d + dNps + dHra;
-    const oldTaxable = Math.max(gross - oldDeductions, 0);
-    let oldBase = calcProgressiveTax(oldTaxable, [
-      { upto: 250000, rate: 0 },
-      { upto: 500000, rate: 0.05 },
-      { upto: 1000000, rate: 0.2 },
-      { upto: Infinity, rate: 0.3 },
-    ]);
-    if (oldTaxable <= 500000) oldBase = 0;
-    const oldTax = Math.round(oldBase * 1.04);
-
-    const diff = Math.abs(oldTax - newTax);
-    const winner = newTax <= oldTax ? 'New Regime' : 'Old Regime';
-    return { newTaxable, newTax, oldTaxable, oldTax, diff, winner };
-  }, [annualIncome, sec80C, sec80D, nps, hraOrLoan]);
+  const calc = useMemo(
+    () =>
+      calculateIndianTaxFY2526({
+        annualIncome: Number(annualIncome) || 0,
+        sec80C: Number(sec80C) || 0,
+        sec80D: Number(sec80D) || 0,
+        nps: Number(nps) || 0,
+        hraOrLoan: Number(hraOrLoan) || 0,
+      }),
+    [annualIncome, sec80C, sec80D, nps, hraOrLoan]
+  );
 
   const maxTax = Math.max(calc.newTax, calc.oldTax, 1);
 
@@ -221,7 +184,10 @@ export const TaxEstimatorTool: React.FC = () => {
         </div>
 
         <p className="text-[11px] text-text-secondary">
-          Estimate only. Excludes surcharge, marginal relief, and special-rate capital gains.
+          {calc.marginalReliefApplied
+            ? 'New Regime Section 87A marginal relief applied (tax capped at income above ₹12L before cess). '
+            : ''}
+          Estimate only. Excludes surcharge and special-rate capital gains.
         </p>
       </section>
     </div>
@@ -229,69 +195,7 @@ export const TaxEstimatorTool: React.FC = () => {
 };
 
 // ── 5. Debt Payoff & Prepayment Planner ───────────────────────────────────────
-interface DebtItem {
-  id: string;
-  name: string;
-  balance: number;
-  apr: number;
-  minPayment: number;
-}
-
-function simulateMultiDebt(
-  debts: DebtItem[],
-  extraMonthly: number,
-  strategy: 'avalanche' | 'snowball'
-): { months: number; totalInterest: number; order: string[] } {
-  const list = debts
-    .filter((d) => d.balance > 0 && d.minPayment > 0)
-    .map((d) => ({ ...d, bal: d.balance }));
-  if (list.length === 0) return { months: 0, totalInterest: 0, order: [] };
-
-  const sortedNames = [...list]
-    .sort((a, b) =>
-      strategy === 'avalanche' ? b.apr - a.apr : a.balance - b.balance
-    )
-    .map((d) => d.name);
-
-  let months = 0;
-  let totalInterest = 0;
-  while (months < 600 && list.some((d) => d.bal > 0.5)) {
-    months++;
-    let pool = Math.max(extraMonthly, 0);
-
-    // Accrue interest
-    for (const d of list) {
-      if (d.bal <= 0) continue;
-      const interest = (d.bal * d.apr) / 100 / 12;
-      totalInterest += interest;
-      d.bal += interest;
-    }
-
-    // Minimum payments first
-    for (const d of list) {
-      if (d.bal <= 0) continue;
-      const pay = Math.min(d.minPayment, d.bal);
-      d.bal -= pay;
-      if (d.bal < 0.5) {
-        pool += d.minPayment - pay;
-        d.bal = 0;
-      }
-    }
-
-    // Direct extra pool by strategy
-    const ordered = list
-      .filter((d) => d.bal > 0)
-      .sort((a, b) => (strategy === 'avalanche' ? b.apr - a.apr : a.bal - b.bal));
-    for (const d of ordered) {
-      if (pool <= 0) break;
-      const pay = Math.min(pool, d.bal);
-      d.bal -= pay;
-      pool -= pay;
-    }
-  }
-
-  return { months, totalInterest: Math.round(totalInterest), order: sortedNames };
-}
+type DebtItem = DebtItemInput;
 
 export const DebtPayoffTool: React.FC = () => {
   const [mode, setMode] = useState<'prepay' | 'multi'>('prepay');
@@ -309,35 +213,16 @@ export const DebtPayoffTool: React.FC = () => {
   ]);
   const [debtExtra, setDebtExtra] = useState('5000');
 
-  const prepay = useMemo(() => {
-    const p = Math.max(Number(principal) || 0, 0);
-    const r = Math.max(Number(rate) || 0, 0) / 100 / 12;
-    const n = Math.max(Math.round((Number(tenureYears) || 0) * 12), 1);
-    const extra = Math.max(Number(extraMonthly) || 0, 0);
-    if (p <= 0) return { emi: 0, baseInterest: 0, newInterest: 0, interestSaved: 0, monthsSaved: 0, newMonths: 0 };
-
-    const emi = r === 0 ? p / n : (p * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-    const baseInterest = Math.max(emi * n - p, 0);
-
-    let bal = p;
-    let newMonths = 0;
-    let newInterest = 0;
-    while (bal > 0.5 && newMonths < 600) {
-      newMonths++;
-      const intr = bal * r;
-      newInterest += intr;
-      bal = Math.max(bal + intr - (emi + extra), 0);
-    }
-
-    return {
-      emi,
-      baseInterest,
-      newInterest,
-      interestSaved: Math.max(baseInterest - newInterest, 0),
-      monthsSaved: Math.max(n - newMonths, 0),
-      newMonths,
-    };
-  }, [principal, rate, tenureYears, extraMonthly]);
+  const prepay = useMemo(
+    () =>
+      calculateLoanPrepayment(
+        Number(principal) || 0,
+        Number(rate) || 0,
+        Number(tenureYears) || 0,
+        Number(extraMonthly) || 0
+      ),
+    [principal, rate, tenureYears, extraMonthly]
+  );
 
   const multi = useMemo(() => {
     const extra = Math.max(Number(debtExtra) || 0, 0);
@@ -573,12 +458,25 @@ export const DebtPayoffTool: React.FC = () => {
               <p className="text-xs font-bold text-deep-green">
                 Avalanche (Highest APR First)
               </p>
-              <p className="privacy-amt mt-1 text-xl font-extrabold tabular-nums text-text-primary">
-                {formatRupees(multi.avalanche.totalInterest)} interest
-              </p>
-              <p className="text-xs text-text-secondary tabular-nums">
-                Debt-free in {multi.avalanche.months} months
-              </p>
+              {multi.avalanche.unpayable ? (
+                <>
+                  <p className="mt-1 text-base font-extrabold text-danger">
+                    Payments too low
+                  </p>
+                  <p className="text-xs text-text-secondary">
+                    Monthly payments do not clear these balances within 50 years. Increase minimum or extra payment.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="privacy-amt mt-1 text-xl font-extrabold tabular-nums text-text-primary">
+                    {formatRupees(multi.avalanche.totalInterest)} interest
+                  </p>
+                  <p className="text-xs text-text-secondary tabular-nums">
+                    Debt-free in {multi.avalanche.months} months
+                  </p>
+                </>
+              )}
               <p className="mt-1 truncate text-[11px] text-text-secondary">
                 Order: {multi.avalanche.order.join(' → ')}
               </p>
@@ -587,12 +485,25 @@ export const DebtPayoffTool: React.FC = () => {
               <p className="text-xs font-bold text-family-blue">
                 Snowball (Smallest Balance First)
               </p>
-              <p className="privacy-amt mt-1 text-xl font-extrabold tabular-nums text-text-primary">
-                {formatRupees(multi.snowball.totalInterest)} interest
-              </p>
-              <p className="text-xs text-text-secondary tabular-nums">
-                Debt-free in {multi.snowball.months} months
-              </p>
+              {multi.snowball.unpayable ? (
+                <>
+                  <p className="mt-1 text-base font-extrabold text-danger">
+                    Payments too low
+                  </p>
+                  <p className="text-xs text-text-secondary">
+                    Monthly payments do not clear these balances within 50 years. Increase minimum or extra payment.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="privacy-amt mt-1 text-xl font-extrabold tabular-nums text-text-primary">
+                    {formatRupees(multi.snowball.totalInterest)} interest
+                  </p>
+                  <p className="text-xs text-text-secondary tabular-nums">
+                    Debt-free in {multi.snowball.months} months
+                  </p>
+                </>
+              )}
               <p className="mt-1 truncate text-[11px] text-text-secondary">
                 Order: {multi.snowball.order.join(' → ')}
               </p>

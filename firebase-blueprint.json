@@ -475,7 +475,25 @@
           "type": "string",
           "maxLength": 10,
           "pattern": "^(([1-9]|1[0-2])-[0-9]{4})?$",
-          "description": "Month-year string (M-YYYY) when last marked paid, or empty string."
+          "description": "Legacy month-year string (M-YYYY) when last marked paid, or empty string."
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$",
+          "description": "Optional explicit calendar due date (YYYY-MM-DD) for ONCE reminders."
+        },
+        "paidOccurrenceKeys": {
+          "type": "array",
+          "description": "Bounded list (max 60) of paid occurrence keys (M-YYYY, W-YYYY-MM-DD, or once)."
+        },
+        "skippedOccurrenceKeys": {
+          "type": "array",
+          "description": "Bounded list (max 60) of skipped occurrence keys."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether a ONCE reminder has been permanently completed."
         },
         "createdAt": {
           "type": "string",
