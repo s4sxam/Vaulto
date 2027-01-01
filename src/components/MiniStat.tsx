@@ -16,9 +16,9 @@ export const MiniStat: React.FC<MiniStatProps> = ({
   blurAmount = false,
 }) => {
   return (
-    <div className="glass-panel card-lift flex items-center gap-3 rounded-2xl p-3.5">
+    <div className="glass-panel card-lift group flex items-center gap-3 rounded-2xl p-3.5">
       <span
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-transform duration-[260ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:scale-105"
         style={{ backgroundColor: `${tint}14`, color: tint }}
         aria-hidden="true"
       >

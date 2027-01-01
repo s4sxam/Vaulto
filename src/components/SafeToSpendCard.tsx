@@ -43,7 +43,7 @@ export const SafeToSpendCard: React.FC<SafeToSpendCardProps> = ({
     <button
       type="button"
       onClick={onOpenPlanner}
-      className={`glass-panel group flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-all hover:shadow-md active:scale-[0.99] ${
+      className={`glass-panel card-lift group flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-[border-color,background-color,transform] duration-[240ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron ${
         isShortfall
           ? 'border-danger/35 bg-danger-bg/50'
           : isTight

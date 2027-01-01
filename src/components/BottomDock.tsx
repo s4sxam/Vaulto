@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calculator,
   CalendarClock,
@@ -21,6 +21,22 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onNavigate,
   dueCount = 0,
 }) => {
+  const [fabBurstKey, setFabBurstKey] = useState(0);
+  const burstTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (burstTimerRef.current) window.clearTimeout(burstTimerRef.current);
+    };
+  }, []);
+
+  const handleFabClick = () => {
+    setFabBurstKey((k) => k + 1);
+    if (burstTimerRef.current) window.clearTimeout(burstTimerRef.current);
+    burstTimerRef.current = window.setTimeout(() => setFabBurstKey(0), 440);
+    onNavigate('add_expense');
+  };
+
   const navBtn = (
     route: AppRoute,
     label: string,
@@ -41,9 +57,10 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         }`}
       >
         <span
+          key={active ? `${route}-on` : `${route}-off`}
           className={`dock-icon-spring relative ${
             active
-              ? '-translate-y-1 scale-110'
+              ? 'animate-dock-pop'
               : 'group-hover:-translate-y-0.5 group-hover:scale-105'
           }`}
         >
@@ -81,24 +98,33 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         {navBtn('family', 'Family', Users)}
         {navBtn('planner', 'Plans', CalendarClock, dueCount)}
 
-        <button
-          type="button"
-          onClick={() => onNavigate('add_expense')}
-          aria-label="Add Expense"
-          title="Add Expense"
-          className="group relative mx-1 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-2xl bg-[#141527] text-white shadow-[0_8px_20px_rgba(20,21,39,0.28)] ring-1 ring-white/15 will-change-transform transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.06] active:scale-[0.92] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron dark:bg-saffron sm:mx-1.5 sm:h-12 sm:w-12"
-        >
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-[#FF6B00] to-[#FF8C3A] opacity-0 transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100"
-          />
-          <Plus
-            size={22}
-            strokeWidth={2.5}
-            className="relative z-10 will-change-transform transition-transform duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-90"
-            aria-hidden="true"
-          />
-        </button>
+        <div className="relative mx-1 shrink-0 sm:mx-1.5">
+          {fabBurstKey > 0 && (
+            <span
+              key={fabBurstKey}
+              aria-hidden="true"
+              className="animate-fab-ring pointer-events-none absolute inset-0 rounded-2xl border-2 border-saffron/70"
+            />
+          )}
+          <button
+            type="button"
+            onClick={handleFabClick}
+            aria-label="Add Expense"
+            title="Add Expense"
+            className="group relative flex h-11 w-11 cursor-pointer items-center justify-center overflow-hidden rounded-2xl bg-[#141527] text-white shadow-[0_8px_20px_rgba(20,21,39,0.28)] ring-1 ring-white/15 will-change-transform transition-transform duration-[260ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-[1.07] active:scale-[0.9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron dark:bg-saffron sm:h-12 sm:w-12"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-[#FF6B00] to-[#FF8C3A] opacity-0 transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100"
+            />
+            <Plus
+              size={22}
+              strokeWidth={2.5}
+              className="relative z-10 will-change-transform transition-transform duration-[360ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-90 group-active:rotate-90"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
 
         {navBtn('tools', 'Tools', Calculator)}
         {navBtn('analytics', 'Stats', PieChart)}

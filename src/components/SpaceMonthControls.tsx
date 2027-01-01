@@ -98,7 +98,10 @@ export const SpaceMonthControls: React.FC<SpaceMonthControlsProps> = ({
               className="transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-x-0.5"
             />
           </button>
-          <span className="min-w-[92px] px-1.5 text-center text-xs font-bold text-text-primary whitespace-nowrap">
+          <span
+            key={`${year}-${month}`}
+            className="animate-month-pop min-w-[92px] px-1.5 text-center text-xs font-bold tabular-nums text-text-primary whitespace-nowrap"
+          >
             {formatMonthYear(month, year)}
           </span>
           <button

@@ -1,10 +1,11 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2 } from 'lucide-react';
 import { BottomDock } from './components/BottomDock';
+import { ClickRipple } from './components/ClickRipple';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GlassToast } from './components/GlassToast';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { ScreenSkeletonFallback, VaultoSplashLoader } from './components/LoadingScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PinLockOverlay } from './components/PinLockOverlay';
 import { VaultoProvider, useVaulto } from './context/VaultoContext';
@@ -75,14 +76,7 @@ function readInitialHashRoute(): AppRoute | null {
   return HASH_TO_ROUTE.get(window.location.hash) ?? null;
 }
 
-const ScreenFallback: React.FC = () => (
-  <div className="flex min-h-[60vh] items-center justify-center">
-    <div className="glass-panel flex items-center gap-2.5 rounded-2xl px-5 py-3">
-      <Loader2 className="h-4 w-4 animate-spin text-saffron" />
-      <span className="text-xs font-semibold text-text-secondary">Loading...</span>
-    </div>
-  </div>
-);
+const ScreenFallback: React.FC = () => <ScreenSkeletonFallback />;
 
 const VaultoRouter: React.FC = () => {
   const {
@@ -286,16 +280,8 @@ const VaultoRouter: React.FC = () => {
   ]);
 
   if (authLoading || (firebaseUser && familyLoading)) {
-    return (
-      <div className="bg-glass-mesh flex min-h-screen items-center justify-center">
-        <div className="glass-panel flex flex-col items-center gap-3 rounded-3xl px-8 py-6">
-          <Loader2 className="h-7 w-7 animate-spin text-saffron" />
-          <p className="text-xs font-semibold text-text-secondary">
-            Opening Vaulto...
-          </p>
-        </div>
-      </div>
-    );
+    const phase = authLoading ? 'auth' : familyLoading ? 'family' : 'boot';
+    return <VaultoSplashLoader phase={phase} />;
   }
 
   const showDock =
@@ -459,9 +445,11 @@ const VaultoRouter: React.FC = () => {
         className="pointer-events-none fixed top-1/3 -right-28 h-[28rem] w-[28rem] rounded-full bg-[radial-gradient(circle,rgba(58,134,255,0.12)_0%,transparent_68%)]"
       />
 
-      <div key={route} className="relative z-10">
+      <div key={route} className="animate-page-in relative z-10">
         <Suspense fallback={<ScreenFallback />}>{renderScreen()}</Suspense>
       </div>
+
+      <ClickRipple />
 
       {showDock && (
         <BottomDock

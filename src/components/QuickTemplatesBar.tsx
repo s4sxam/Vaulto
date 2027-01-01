@@ -31,14 +31,14 @@ export const QuickTemplatesBar: React.FC<QuickTemplatesBarProps> = ({
         {templates.map((tpl) => (
           <div
             key={tpl.id}
-            className={`glass-panel-subtle group inline-flex shrink-0 items-center gap-1 rounded-xl border border-divider/70 transition-colors hover:border-saffron/45 ${
+            className={`glass-panel-subtle card-lift group inline-flex shrink-0 items-center gap-1 rounded-xl border border-divider/70 hover:border-saffron/45 ${
               compact ? 'h-8 pl-2.5 pr-1' : 'h-9 pl-3 pr-1.5'
             }`}
           >
             <button
               type="button"
               onClick={() => onUseTemplate(tpl)}
-              className="inline-flex cursor-pointer items-center gap-1.5 text-left"
+              className="tactile-press inline-flex cursor-pointer items-center gap-1.5 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-saffron"
             >
               <CategoryIcon
                 iconKey={tpl.categoryEmoji}
@@ -57,7 +57,7 @@ export const QuickTemplatesBar: React.FC<QuickTemplatesBarProps> = ({
                 type="button"
                 onClick={() => onDeleteTemplate(tpl.id)}
                 aria-label={`Remove ${tpl.label} template`}
-                className="flex h-6 w-6 items-center justify-center rounded-lg text-text-secondary/60 transition-colors hover:bg-danger-bg hover:text-danger"
+                className="tactile-press flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg text-text-secondary/60 hover:bg-danger-bg hover:text-danger focus-visible:outline-2 focus-visible:outline-danger"
               >
                 <X size={11} />
               </button>
